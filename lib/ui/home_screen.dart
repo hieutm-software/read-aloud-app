@@ -673,7 +673,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     IconButton(
                       tooltip: 'Lùi câu',
-                      icon: const Icon(Icons.fast_rewind_rounded),
+                      icon: const Icon(Icons.fast_rewind_rounded, size: 24),
                       color: AppTheme.inkMuted,
                       onPressed: _tts.chunks.isNotEmpty
                           ? () {
@@ -682,10 +682,22 @@ class _HomeScreenState extends State<HomeScreen> {
                             }
                           : null,
                     ),
-                    const SizedBox(width: 4),
-                    SizedBox(
-                      width: 48,
-                      height: 48,
+                    const SizedBox(width: 6),
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppTheme.accent.withValues(
+                              alpha: isPlaying ? 0.38 : 0.22,
+                            ),
+                            blurRadius: isPlaying ? 16 : 10,
+                            spreadRadius: 0,
+                          ),
+                        ],
+                      ),
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           padding: EdgeInsets.zero,
@@ -717,14 +729,26 @@ class _HomeScreenState extends State<HomeScreen> {
                               )
                             : Icon(
                                 isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                size: 28,
+                                size: 30,
                               ),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: 'Dừng đọc',
+                      icon: const Icon(Icons.stop_rounded, size: 24),
+                      color: AppTheme.inkMuted,
+                      onPressed: (isPlaying || isPaused || isLoading)
+                          ? () {
+                              HapticFeedback.selectionClick();
+                              _tts.stop();
+                            }
+                          : null,
+                    ),
+                    const SizedBox(width: 2),
                     IconButton(
                       tooltip: 'Tua câu',
-                      icon: const Icon(Icons.fast_forward_rounded),
+                      icon: const Icon(Icons.fast_forward_rounded, size: 24),
                       color: AppTheme.inkMuted,
                       onPressed: _tts.chunks.isNotEmpty
                           ? () {
@@ -732,15 +756,6 @@ class _HomeScreenState extends State<HomeScreen> {
                               _tts.forward();
                             }
                           : null,
-                    ),
-                    IconButton(
-                      tooltip: 'Chương tiếp',
-                      icon: const Icon(Icons.skip_next_rounded),
-                      color: AppTheme.inkMuted,
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        _goToNextChapter(autoRead: isPlaying || isPaused);
-                      },
                     ),
                   ],
                 ),
