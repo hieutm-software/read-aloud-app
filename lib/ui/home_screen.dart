@@ -644,157 +644,194 @@ class _HomeScreenState extends State<HomeScreen> {
     required bool isLoading,
     required int percent,
   }) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(
-          color: isPlaying ? AppTheme.accent.withValues(alpha: 0.65) : AppTheme.border,
+    final hasChunks = _tts.chunks.isNotEmpty;
+    final canStop = isPlaying || isPaused || isLoading;
+
+    return FocusScope(
+      canRequestFocus: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: AppTheme.border),
+          boxShadow: const [
+            BoxShadow(color: Color(0x55000000), blurRadius: 16, offset: Offset(0, 6)),
+          ],
         ),
-        boxShadow: const [
-          BoxShadow(color: Color(0x55000000), blurRadius: 16, offset: Offset(0, 6)),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_tts.chunks.isNotEmpty)
-            LinearProgressIndicator(
-              value: _tts.progress,
-              minHeight: 2.5,
-              color: AppTheme.accent,
-              backgroundColor: AppTheme.surface2,
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: _cycleSpeed,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surface2,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      _formatSpeed(_tts.settings.speechRate),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.ink,
-                        fontFeatures: [FontFeature.tabularFigures()],
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasChunks)
+                LinearProgressIndicator(
+                  value: _tts.progress,
+                  minHeight: 2,
+                  color: AppTheme.accent,
+                  backgroundColor: AppTheme.surface2,
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 52,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          focusColor: Colors.transparent,
+                          onTap: _cycleSpeed,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surface2,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _formatSpeed(_tts.settings.speechRate),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.ink,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Lùi câu',
-                      icon: const Icon(Icons.fast_rewind_rounded, size: 24),
-                      color: AppTheme.inkMuted,
-                      onPressed: _tts.chunks.isNotEmpty
-                          ? () {
-                              HapticFeedback.selectionClick();
-                              _tts.rewind();
-                            }
-                          : null,
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      width: 50,
-                      height: 50,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppTheme.accent.withValues(
-                              alpha: isPlaying ? 0.38 : 0.22,
+                    Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton(
+                            tooltip: 'Lùi câu',
+                            icon: const Icon(Icons.fast_rewind_rounded, size: 24),
+                            color: AppTheme.inkMuted,
+                            disabledColor: AppTheme.inkMuted.withValues(alpha: 0.35),
+                            focusColor: Colors.transparent,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                            onPressed: hasChunks
+                                ? () {
+                                    HapticFeedback.selectionClick();
+                                    _tts.rewind();
+                                  }
+                                : null,
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppTheme.accent.withValues(alpha: 0.22),
+                                  blurRadius: 12,
+                                ),
+                              ],
                             ),
-                            blurRadius: isPlaying ? 16 : 10,
-                            spreadRadius: 0,
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                shape: const CircleBorder(),
+                                backgroundColor: AppTheme.accent,
+                                foregroundColor: AppTheme.accentInk,
+                              ).copyWith(
+                                overlayColor: WidgetStateProperty.resolveWith((states) {
+                                  if (states.contains(WidgetState.pressed)) {
+                                    return AppTheme.accentInk.withValues(alpha: 0.12);
+                                  }
+                                  return Colors.transparent;
+                                }),
+                              ),
+                              onPressed: isLoading
+                                  ? null
+                                  : () {
+                                      HapticFeedback.lightImpact();
+                                      _urlFocusNode.unfocus();
+                                      if (isPlaying) {
+                                        _tts.pause();
+                                      } else if (isPaused && hasChunks) {
+                                        _tts.resume();
+                                      } else {
+                                        _extractAndStartReading();
+                                      }
+                                    },
+                              child: isLoading
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: AppTheme.accentInk,
+                                      ),
+                                    )
+                                  : Icon(
+                                      isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                      size: 28,
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Dừng đọc',
+                            icon: const Icon(Icons.stop_rounded, size: 24),
+                            color: AppTheme.inkMuted,
+                            disabledColor: AppTheme.inkMuted.withValues(alpha: 0.35),
+                            focusColor: Colors.transparent,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                            onPressed: canStop
+                                ? () {
+                                    HapticFeedback.selectionClick();
+                                    _tts.stop();
+                                  }
+                                : null,
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: 'Tua câu',
+                            icon: const Icon(Icons.fast_forward_rounded, size: 24),
+                            color: AppTheme.inkMuted,
+                            disabledColor: AppTheme.inkMuted.withValues(alpha: 0.35),
+                            focusColor: Colors.transparent,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                            onPressed: hasChunks
+                                ? () {
+                                    HapticFeedback.selectionClick();
+                                    _tts.forward();
+                                  }
+                                : null,
                           ),
                         ],
                       ),
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          padding: EdgeInsets.zero,
-                          shape: const CircleBorder(),
-                          backgroundColor: AppTheme.accent,
-                          foregroundColor: AppTheme.accentInk,
+                    ),
+                    SizedBox(
+                      width: 52,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          hasChunks ? '$percent%' : '0%',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppTheme.inkMuted,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
-                        onPressed: isLoading
-                            ? null
-                            : () {
-                                HapticFeedback.lightImpact();
-                                _urlFocusNode.unfocus();
-                                if (isPlaying) {
-                                  _tts.pause();
-                                } else if (isPaused && _tts.chunks.isNotEmpty) {
-                                  _tts.resume();
-                                } else {
-                                  _extractAndStartReading();
-                                }
-                              },
-                        child: isLoading
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: AppTheme.accentInk,
-                                ),
-                              )
-                            : Icon(
-                                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                size: 30,
-                              ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton(
-                      tooltip: 'Dừng đọc',
-                      icon: const Icon(Icons.stop_rounded, size: 24),
-                      color: AppTheme.inkMuted,
-                      onPressed: (isPlaying || isPaused || isLoading)
-                          ? () {
-                              HapticFeedback.selectionClick();
-                              _tts.stop();
-                            }
-                          : null,
-                    ),
-                    const SizedBox(width: 2),
-                    IconButton(
-                      tooltip: 'Tua câu',
-                      icon: const Icon(Icons.fast_forward_rounded, size: 24),
-                      color: AppTheme.inkMuted,
-                      onPressed: _tts.chunks.isNotEmpty
-                          ? () {
-                              HapticFeedback.selectionClick();
-                              _tts.forward();
-                            }
-                          : null,
                     ),
                   ],
                 ),
-                Text(
-                  _tts.chunks.isEmpty ? '0%' : '$percent%',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppTheme.inkMuted,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
