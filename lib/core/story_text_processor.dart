@@ -39,6 +39,7 @@ class StoryTextProcessor {
   static final RegExp _paddedNewlinePattern = RegExp(r' *\r?\n *');
   static final RegExp _excessNewlinePattern = RegExp(r'\n{3,}');
   static final RegExp _sentenceSplitPattern = RegExp(r'(?<=[.!?…])\s+');
+  static final RegExp _trailingWordCharPattern = RegExp(r'[\p{L}\p{N})”"’]$', unicode: true);
 
   static List<String> trimToChapterStart(List<String> texts) {
     if (texts.isEmpty) return texts;
@@ -175,7 +176,7 @@ class StoryTextProcessor {
       for (final line in para.split(_multiNewlinePattern)) {
         var trimmed = line.trim();
         if (trimmed.isEmpty) continue;
-        if (RegExp(r'[\p{L}\p{N})”"’]$', unicode: true).hasMatch(trimmed)) {
+        if (_trailingWordCharPattern.hasMatch(trimmed)) {
           trimmed = '$trimmed.';
         }
         lines.add(trimmed);

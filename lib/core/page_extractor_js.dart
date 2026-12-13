@@ -78,15 +78,10 @@ class PageExtractorJs {
 })();
 ''';
 
-  static String buildFindNextChapterJs(String customSelector) {
-    final escaped = customSelector
-        .replaceAll(r'\', r'\\')
-        .replaceAll("'", r"\'")
-        .replaceAll('\n', ' ');
-    return '''
-(function(customSelector) {
+  static const String findNextChapterJs = r'''
+(function() {
   const currentUrl = location.href;
-  const stripHash = u => u.replace(/#.*\$/, '');
+  const stripHash = u => u.replace(/#.*$/, '');
   const currentBase = stripHash(currentUrl);
 
   function cleanUrl(url) {
@@ -102,7 +97,7 @@ class PageExtractorJs {
     if (el.disabled || el.hidden) return true;
     if (el.getAttribute && el.getAttribute('aria-disabled') === 'true') return true;
     const cls = typeof el.className === 'string' ? el.className : '';
-    if (/\\b(?:disabled|inactive|is-disabled)\\b/i.test(cls)) return true;
+    if (/\b(?:disabled|inactive|is-disabled)\b/i.test(cls)) return true;
     if (el.tagName !== 'LINK') {
       const style = getComputedStyle(el);
       if (style && (style.display === 'none' || style.visibility === 'hidden')) return true;
@@ -128,13 +123,6 @@ class PageExtractorJs {
     return { action: 'click' };
   }
 
-  if (customSelector && customSelector.trim()) {
-    try {
-      const t = toTarget(document.querySelector(customSelector.trim()));
-      if (t) return JSON.stringify(t);
-    } catch (e) {}
-  }
-
   const prioritySelectors = [
     'a[rel="next"]', 'link[rel="next"]',
     '#next_chap', '#next-chap', '#next_chapter', '#next-chapter',
@@ -152,9 +140,9 @@ class PageExtractorJs {
     }
   }
 
-  const strongPattern = /^(?:chương\\s*(?:tiếp(?:\\s*theo)?|sau|kế(?:\\s*tiếp)?)|tập\\s*(?:tiếp(?:\\s*theo)?|sau)|next\\s*chapter|next\\s*ch\\.?)(?:\\s*[»›>→]+)?\$/i;
-  const loosePattern = /(?:chương\\s*(?:tiếp|sau|kế)|tập\\s*(?:tiếp|sau)|next\\s*chapter)/i;
-  const prevPattern = /(?:chương\\s*trước|tập\\s*trước|prev(?:ious)?|quay\\s*lại|mục\\s*lục|danh\\s*sách)/i;
+  const strongPattern = /^(?:chương\s*(?:tiếp(?:\s*theo)?|sau|kế(?:\s*tiếp)?)|tập\s*(?:tiếp(?:\s*theo)?|sau)|next\s*chapter|next\s*ch\.?)(?:\s*[»›>→]+)?$/i;
+  const loosePattern = /(?:chương\s*(?:tiếp|sau|kế)|tập\s*(?:tiếp|sau)|next\s*chapter)/i;
+  const prevPattern = /(?:chương\s*trước|tập\s*trước|prev(?:ious)?|quay\s*lại|mục\s*lục|danh\s*sách)/i;
 
   let bestEl = null;
   let bestScore = 0;
@@ -163,7 +151,7 @@ class PageExtractorJs {
       el.textContent || '',
       el.getAttribute('title') || '',
       el.getAttribute('aria-label') || ''
-    ].map(s => s.replace(/\\s+/g, ' ').trim()).filter(Boolean);
+    ].map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
 
     let score = 0;
     for (const text of labels) {
@@ -182,7 +170,6 @@ class PageExtractorJs {
     if (t) return JSON.stringify(t);
   }
   return JSON.stringify(null);
-})('$escaped');
+})();
 ''';
-  }
 }

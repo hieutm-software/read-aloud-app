@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -20,6 +21,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const String _chromeUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  static final RegExp _trailingZeros = RegExp(r'\.?0+$');
 
   final TtsController _tts = TtsController();
   late final WebViewController _webController;
@@ -116,24 +118,24 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onTtsChanged() {
     if (!mounted) return;
     setState(() {});
-    if (_showReader &&
-        _tts.chunks.isNotEmpty &&
-        _tts.currentIndex != _lastScrolledIndex &&
-        _readerScrollCtrl.hasClients) {
-      _lastScrolledIndex = _tts.currentIndex;
-      final maxExtent = _readerScrollCtrl.position.maxScrollExtent;
-      if (maxExtent > 0) {
-        final ratio = _tts.chunks.length <= 1
-            ? 0.0
-            : _tts.currentIndex / (_tts.chunks.length - 1);
-        final target = (maxExtent * ratio).clamp(0.0, maxExtent);
-        _readerScrollCtrl.animateTo(
-          target,
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-        );
-      }
-    }
+    _scrollToCurrentChunk();
+  }
+
+  void _scrollToCurrentChunk({bool force = false}) {
+    if (!_showReader || _tts.chunks.isEmpty || !_readerScrollCtrl.hasClients) return;
+    if (!force && _tts.currentIndex == _lastScrolledIndex) return;
+    _lastScrolledIndex = _tts.currentIndex;
+    final maxExtent = _readerScrollCtrl.position.maxScrollExtent;
+    if (maxExtent <= 0) return;
+    final ratio = _tts.chunks.length <= 1
+        ? 0.0
+        : _tts.currentIndex / (_tts.chunks.length - 1);
+    final target = (maxExtent * ratio).clamp(0.0, maxExtent);
+    _readerScrollCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
@@ -211,8 +213,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _goToNextChapter({required bool autoRead}) async {
     try {
-      final js = PageExtractorJs.buildFindNextChapterJs('');
-      final rawResult = await _webController.runJavaScriptReturningResult(js);
+      final rawResult = await _webController.runJavaScriptReturningResult(
+        PageExtractorJs.findNextChapterJs,
+      );
       final decoded = _decodeJsJson(rawResult);
       if (decoded is! Map) {
         _showToast('Không tìm thấy nút Chương tiếp theo.');
@@ -255,6 +258,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _cycleSpeed() {
+    HapticFeedback.selectionClick();
     const presets = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
     final current = _tts.settings.speechRate;
     final next = presets.firstWhere(
@@ -267,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   String _formatSpeed(double rate) {
-    final s = rate.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    final s = rate.toStringAsFixed(2).replaceFirst(_trailingZeros, '');
     return '$s×';
   }
 
@@ -522,7 +526,15 @@ class _HomeScreenState extends State<HomeScreen> {
               color: _showReader ? AppTheme.accent : AppTheme.inkMuted,
             ),
             visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() => _showReader = !_showReader),
+            onPressed: () {
+              _urlFocusNode.unfocus();
+              setState(() => _showReader = !_showReader);
+              if (_showReader) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _scrollToCurrentChunk(force: true);
+                });
+              }
+            },
           ),
           IconButton(
             tooltip: 'Cài đặt',
@@ -610,7 +622,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(26),
@@ -621,96 +632,127 @@ class _HomeScreenState extends State<HomeScreen> {
           BoxShadow(color: Color(0x55000000), blurRadius: 16, offset: Offset(0, 6)),
         ],
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: _cycleSpeed,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppTheme.surface2,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                _formatSpeed(_tts.settings.speechRate),
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.ink,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
+          if (_tts.chunks.isNotEmpty)
+            LinearProgressIndicator(
+              value: _tts.progress,
+              minHeight: 2.5,
+              color: AppTheme.accent,
+              backgroundColor: AppTheme.surface2,
             ),
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: 'Lùi câu',
-                icon: const Icon(Icons.fast_rewind_rounded),
-                color: AppTheme.inkMuted,
-                onPressed: _tts.chunks.isNotEmpty ? _tts.rewind : null,
-              ),
-              const SizedBox(width: 4),
-              SizedBox(
-                width: 48,
-                height: 48,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    shape: const CircleBorder(),
-                    backgroundColor: AppTheme.accent,
-                    foregroundColor: AppTheme.accentInk,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _cycleSpeed,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surface2,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      _formatSpeed(_tts.settings.speechRate),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.ink,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ),
-                  onPressed: isLoading
-                      ? null
-                      : () {
-                          if (isPlaying) {
-                            _tts.pause();
-                          } else if (isPaused && _tts.chunks.isNotEmpty) {
-                            _tts.resume();
-                          } else {
-                            _extractAndStartReading();
-                          }
-                        },
-                  child: isLoading
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: AppTheme.accentInk,
-                          ),
-                        )
-                      : Icon(
-                          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                          size: 28,
-                        ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                tooltip: 'Tua câu',
-                icon: const Icon(Icons.fast_forward_rounded),
-                color: AppTheme.inkMuted,
-                onPressed: _tts.chunks.isNotEmpty ? _tts.forward : null,
-              ),
-              IconButton(
-                tooltip: 'Chương tiếp',
-                icon: const Icon(Icons.skip_next_rounded),
-                color: AppTheme.inkMuted,
-                onPressed: () => _goToNextChapter(autoRead: isPlaying || isPaused),
-              ),
-            ],
-          ),
-          Text(
-            _tts.chunks.isEmpty ? '0%' : '$percent%',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: AppTheme.inkMuted,
-              fontFeatures: [FontFeature.tabularFigures()],
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Lùi câu',
+                      icon: const Icon(Icons.fast_rewind_rounded),
+                      color: AppTheme.inkMuted,
+                      onPressed: _tts.chunks.isNotEmpty
+                          ? () {
+                              HapticFeedback.selectionClick();
+                              _tts.rewind();
+                            }
+                          : null,
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          shape: const CircleBorder(),
+                          backgroundColor: AppTheme.accent,
+                          foregroundColor: AppTheme.accentInk,
+                        ),
+                        onPressed: isLoading
+                            ? null
+                            : () {
+                                HapticFeedback.lightImpact();
+                                _urlFocusNode.unfocus();
+                                if (isPlaying) {
+                                  _tts.pause();
+                                } else if (isPaused && _tts.chunks.isNotEmpty) {
+                                  _tts.resume();
+                                } else {
+                                  _extractAndStartReading();
+                                }
+                              },
+                        child: isLoading
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  color: AppTheme.accentInk,
+                                ),
+                              )
+                            : Icon(
+                                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                size: 28,
+                              ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Tua câu',
+                      icon: const Icon(Icons.fast_forward_rounded),
+                      color: AppTheme.inkMuted,
+                      onPressed: _tts.chunks.isNotEmpty
+                          ? () {
+                              HapticFeedback.selectionClick();
+                              _tts.forward();
+                            }
+                          : null,
+                    ),
+                    IconButton(
+                      tooltip: 'Chương tiếp',
+                      icon: const Icon(Icons.skip_next_rounded),
+                      color: AppTheme.inkMuted,
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _goToNextChapter(autoRead: isPlaying || isPaused);
+                      },
+                    ),
+                  ],
+                ),
+                Text(
+                  _tts.chunks.isEmpty ? '0%' : '$percent%',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.inkMuted,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
         ],

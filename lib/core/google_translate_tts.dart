@@ -30,6 +30,10 @@ class GoogleTranslateTts {
   final Random _rng = Random();
   final LinkedHashMap<String, Future<Uint8List>> _cache = LinkedHashMap();
   static const int _maxCacheEntries = 6;
+  static final RegExp _lengthPattern = RegExp(r'\d+');
+  static final RegExp _sidPattern = RegExp(r'"FdrFJe":"(.*?)"');
+  static final RegExp _blPattern = RegExp(r'"cfb2h":"(.*?)"');
+  static final RegExp _atPattern = RegExp(r'"SNlM0e":"(.*?)"');
 
   _WizData? _cachedWiz;
   Future<_WizData>? _pendingWiz;
@@ -52,10 +56,6 @@ class GoogleTranslateTts {
       _cache.remove(_cache.keys.first);
     }
     return future;
-  }
-
-  void prefetch(String text, {String lang = 'vi'}) {
-    synthesize(text, lang: lang).catchError((_) => Uint8List(0));
   }
 
   Future<Uint8List> _synthesizeWithRetry(String text, String lang) async {
@@ -105,15 +105,10 @@ class GoogleTranslateTts {
     final end = body.indexOf('</script>', start);
     final snippet = end == -1 ? body.substring(start) : body.substring(start, end);
 
-    String extract(String key) {
-      final m = RegExp('"$key":"(.*?)"').firstMatch(snippet);
-      return m?.group(1) ?? '';
-    }
-
     return _WizData(
-      sid: extract('FdrFJe'),
-      bl: extract('cfb2h'),
-      at: extract('SNlM0e'),
+      sid: _sidPattern.firstMatch(snippet)?.group(1) ?? '',
+      bl: _blPattern.firstMatch(snippet)?.group(1) ?? '',
+      at: _atPattern.firstMatch(snippet)?.group(1) ?? '',
       expireAt: DateTime.now().add(const Duration(hours: 1)),
     );
   }
@@ -161,7 +156,7 @@ class GoogleTranslateTts {
     }
 
     final body = res.body;
-    final lenMatch = RegExp(r'\d+').firstMatch(body);
+    final lenMatch = _lengthPattern.firstMatch(body);
     if (lenMatch == null) {
       throw Exception('Unexpected GoogleTranslate response');
     }
