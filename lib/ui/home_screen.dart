@@ -1,15 +1,14 @@
-import 'package:flutter_tts/flutter_tts.dart';
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/app_settings.dart';
-import '../core/overlay_bridge.dart';
+import '../core/page_extractor_js.dart';
+import '../core/story_text_processor.dart';
+import '../core/tts_controller.dart';
+import 'settings_sheet.dart';
 import 'theme.dart';
-
-class _VoiceOption {
-  final String name;
-  final String locale;
-  const _VoiceOption(this.name, this.locale);
-}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -18,556 +17,652 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  final FlutterTts _testTts = FlutterTts();
-  AppSettings _settings = const AppSettings();
-  OverlayStatus _status = const OverlayStatus();
-  List<_VoiceOption> _voices = const [];
-  bool _showPermissionsExpanded = false;
+class _HomeScreenState extends State<HomeScreen> {
+  static const String _chromeUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+  final TtsController _tts = TtsController();
+  late final WebViewController _webController;
+  final TextEditingController _urlCtrl = TextEditingController();
+  final ScrollController _readerScrollCtrl = ScrollController();
+
+  bool _showReader = false;
+  bool _pageLoading = false;
+  bool _pendingAutoRead = false;
+  String _currentUrl = AppSettings.defaultHomeUrl;
+  String _currentTitle = 'VocaBook';
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _initAll();
+    _webController = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent(_chromeUserAgent)
+      ..setBackgroundColor(AppTheme.bg)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (url) {
+            if (!mounted) return;
+            setState(() {
+              _pageLoading = true;
+              _currentUrl = url;
+              _urlCtrl.text = url;
+            });
+          },
+          onPageFinished: (url) async {
+            if (!mounted) return;
+            final title = await _webController.getTitle() ?? url;
+            if (!mounted) return;
+            setState(() {
+              _pageLoading = false;
+              _currentUrl = url;
+              _currentTitle = title;
+              _urlCtrl.text = url;
+            });
+            _tts.updateSettings(_tts.settings.copyWith(lastUrl: url));
+            if (_pendingAutoRead) {
+              _pendingAutoRead = false;
+              await Future<void>.delayed(const Duration(milliseconds: 650));
+              if (mounted) await _extractAndStartReading();
+            }
+          },
+          onWebResourceError: (err) {
+            if (!mounted) return;
+            if (err.isForMainFrame ?? false) {
+              setState(() => _pageLoading = false);
+            }
+          },
+        ),
+      );
+
+    _tts.onChapterCompleted = _handleChapterCompleted;
+    _tts.addListener(_onTtsChanged);
+    _initApp();
+  }
+
+  Future<void> _initApp() async {
+    await _tts.init();
+    final startUrl = _tts.settings.lastUrl.isNotEmpty
+        ? _tts.settings.lastUrl
+        : AppSettings.defaultHomeUrl;
+    _urlCtrl.text = startUrl;
+    _currentUrl = startUrl;
+    await _webController.loadRequest(Uri.parse(startUrl));
+    if (mounted) setState(() {});
+  }
+
+  void _onTtsChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _testTts.stop();
+    _tts.removeListener(_onTtsChanged);
+    _tts.dispose();
+    _urlCtrl.dispose();
+    _readerScrollCtrl.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _refreshStatus();
-    }
+  void _navigateToInput(String rawInput) {
+    final input = rawInput.trim();
+    if (input.isEmpty) return;
+    FocusScope.of(context).unfocus();
+
+    final looksLikeUrl = !input.contains(' ') &&
+        (input.startsWith('http://') ||
+            input.startsWith('https://') ||
+            input.contains('.'));
+
+    final targetUrl = looksLikeUrl
+        ? (input.startsWith('http://') || input.startsWith('https://')
+            ? input
+            : 'https://$input')
+        : 'https://www.google.com/search?q=${Uri.encodeComponent(input)}';
+
+    setState(() => _showReader = false);
+    _webController.loadRequest(Uri.parse(targetUrl));
   }
 
-  Future<void> _initAll() async {
-    _settings = await AppSettings.load();
-    await OverlayBridge.syncSettings(_settings);
-    await _loadVoices();
-    await _refreshStatus();
-  }
-
-  Future<void> _loadVoices() async {
+  Future<void> _extractAndStartReading() async {
+    _tts.setLoading();
     try {
-      final raw = await _testTts.getVoices;
-      if (raw is List) {
-        final list = <_VoiceOption>[];
-        for (final item in raw) {
-          if (item is Map) {
-            final name = item['name']?.toString() ?? '';
-            final locale = item['locale']?.toString() ?? '';
-            if (name.isNotEmpty && locale.toLowerCase().startsWith('vi')) {
-              list.add(_VoiceOption(name, locale));
-            }
-          }
-        }
-        list.sort((a, b) => a.name.compareTo(b.name));
-        if (mounted) setState(() => _voices = list);
+      final rawResult = await _webController.runJavaScriptReturningResult(
+        PageExtractorJs.extractParagraphsJs,
+      );
+      final decoded = _decodeJsJson(rawResult);
+      if (decoded is! Map) {
+        await _tts.stop();
+        _showToast('Không đọc được nội dung trang này.');
+        return;
       }
-    } catch (_) {}
+
+      final rawParas = (decoded['paragraphs'] as List? ?? const [])
+          .map((e) => e.toString())
+          .toList();
+
+      final chunks = StoryTextProcessor.processChapter(
+        rawParas,
+        startFromChapter: _tts.settings.startFromChapter,
+        cleanSymbols: _tts.settings.cleanStorySymbols,
+      );
+
+      if (chunks.isEmpty) {
+        await _tts.stop();
+        _showToast('Không tìm thấy nội dung truyện trên trang này.');
+        return;
+      }
+
+      setState(() => _showReader = true);
+      await _tts.loadAndPlay(chunks);
+    } catch (e) {
+      await _tts.stop();
+      _showToast('Lỗi đọc trang: $e');
+    }
   }
 
-  Future<void> _refreshStatus() async {
-    final s = await OverlayBridge.getStatus();
+  Future<void> _handleChapterCompleted() async {
+    if (!_tts.settings.autoNextChapter) return;
+    await _goToNextChapter(autoRead: true);
+  }
+
+  Future<void> _goToNextChapter({required bool autoRead}) async {
+    try {
+      final js = PageExtractorJs.buildFindNextChapterJs(
+        _tts.settings.nextChapterSelector,
+      );
+      final rawResult = await _webController.runJavaScriptReturningResult(js);
+      final decoded = _decodeJsJson(rawResult);
+      if (decoded is! Map) {
+        _showToast('Không tìm thấy nút Chương tiếp theo.');
+        return;
+      }
+
+      final action = decoded['action']?.toString();
+      if (action == 'navigate' && decoded['url'] != null) {
+        _pendingAutoRead = autoRead;
+        _tts.setLoading();
+        await _webController.loadRequest(Uri.parse(decoded['url'].toString()));
+      } else if (action == 'click' && autoRead) {
+        _tts.setLoading();
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        if (mounted) await _extractAndStartReading();
+      }
+    } catch (e) {
+      _showToast('Không thể chuyển chương: $e');
+    }
+  }
+
+  dynamic _decodeJsJson(Object raw) {
+    if (raw is String) {
+      dynamic parsed = jsonDecode(raw);
+      if (parsed is String) parsed = jsonDecode(parsed);
+      return parsed;
+    }
+    return raw;
+  }
+
+  void _showToast(String msg) {
     if (!mounted) return;
-    setState(() {
-      _status = s;
-      // Sync speed back if changed directly from the floating overlay pill
-      if (s.speechRate != null && (s.speechRate! - _settings.speechRate).abs() > 0.01) {
-        _settings = _settings.copyWith(speechRate: s.speechRate);
-        _settings.save();
-      }
-    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: AppTheme.surface2,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
-  Future<void> _updateSettings(AppSettings next) async {
-    setState(() => _settings = next);
-    await next.save();
-    await OverlayBridge.syncSettings(next);
+  void _cycleSpeed() {
+    const presets = [1.0, 1.15, 1.25, 1.4, 1.6, 1.8];
+    final current = _tts.settings.speechRate;
+    final next = presets.firstWhere(
+      (p) => p > current + 0.01,
+      orElse: () => presets.first,
+    );
+    _tts.updateSettings(
+      _tts.settings.copyWith(speechRate: next),
+      restartChunk: true,
+    );
   }
 
-  Future<void> _toggleOverlay() async {
-    if (!_status.overlayPermission) {
-      await OverlayBridge.requestOverlayPermission();
-      return;
-    }
-    if (!_status.accessibilityEnabled) {
-      await OverlayBridge.openAccessibilitySettings();
-      return;
-    }
-    await OverlayBridge.setOverlayVisible(!_status.overlayVisible);
-    await _refreshStatus();
+  void _openSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SettingsSheet(controller: _tts),
+    );
   }
 
-  Future<void> _speakSample() async {
-    await _testTts.stop();
-    await _testTts.setSpeechRate((_settings.speechRate * 0.5).clamp(0.25, 1.5));
-    await _testTts.setPitch(_settings.pitch.clamp(0.5, 2.0));
-    if (_settings.selectedVoiceName != null && _settings.selectedVoiceLocale != null) {
-      await _testTts.setVoice({
-        'name': _settings.selectedVoiceName!,
-        'locale': _settings.selectedVoiceLocale!,
-      });
-    } else {
-      await _testTts.setLanguage('vi-VN');
-    }
-    await _testTts.speak('Chương một: Giọng đọc truyện đã sẵn sàng trên điện thoại của bạn.');
+  void _openBookmarks() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final bookmarks = _tts.settings.bookmarks;
+            final alreadySaved = bookmarks.any((b) => b.url == _currentUrl);
+
+            return Material(
+              color: AppTheme.surface,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                side: BorderSide(color: AppTheme.border),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: 12, bottom: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.border,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Dấu trang truyện',
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: alreadySaved
+                                ? null
+                                : () async {
+                                    final updated = [
+                                      BookmarkItem(
+                                        title: _currentTitle.isNotEmpty
+                                            ? _currentTitle
+                                            : _currentUrl,
+                                        url: _currentUrl,
+                                      ),
+                                      ...bookmarks,
+                                    ];
+                                    await _tts.updateSettings(
+                                      _tts.settings.copyWith(bookmarks: updated),
+                                    );
+                                    setSheetState(() {});
+                                  },
+                            icon: Icon(
+                              alreadySaved ? Icons.bookmark_added : Icons.bookmark_add_outlined,
+                              size: 18,
+                            ),
+                            label: Text(alreadySaved ? 'Đã lưu' : 'Lưu trang này'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(color: AppTheme.border, height: 1),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+                      ),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: bookmarks.length,
+                        itemBuilder: (ctx, index) {
+                          final item = bookmarks[index];
+                          return ListTile(
+                            leading: const Icon(Icons.public_rounded, color: AppTheme.accent),
+                            title: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              item.url,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, color: AppTheme.inkMuted),
+                            ),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete_outline, color: AppTheme.inkMuted, size: 20),
+                              onPressed: () async {
+                                final updated = List<BookmarkItem>.from(bookmarks)
+                                  ..removeAt(index);
+                                await _tts.updateSettings(
+                                  _tts.settings.copyWith(bookmarks: updated),
+                                );
+                                setSheetState(() {});
+                              },
+                            ),
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _navigateToInput(item.url);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final ready = _status.ready;
-    final active = _status.overlayVisible;
+    final isPlaying = _tts.state == PlaybackState.playing;
+    final isPaused = _tts.state == PlaybackState.paused;
+    final isLoading = _tts.state == PlaybackState.loading;
+    final percent = (_tts.progress * 100).round();
 
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 32),
-          children: [
-            _buildHeader(active),
-            const SizedBox(height: 18),
-            _buildHeroCard(ready: ready, active: active),
-            const SizedBox(height: 18),
-            _buildPermissionsSection(ready),
-            const SizedBox(height: 22),
-            const Padding(
-              padding: EdgeInsets.only(left: 4, bottom: 10),
-              child: Text(
-                'Giọng đọc & bộ lọc truyện',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.inkMuted,
-                ),
-              ),
-            ),
-            _buildSettingsCard(),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeader(bool active) {
-    return Row(
-      children: [
-        const Expanded(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (_showReader) {
+          setState(() => _showReader = false);
+          return;
+        }
+        if (await _webController.canGoBack()) {
+          await _webController.goBack();
+        }
+      },
+      child: Scaffold(
+        body: SafeArea(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'VocaBook',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.4,
-                  color: AppTheme.ink,
+              _buildBrowserBar(),
+              if (_pageLoading)
+                const LinearProgressIndicator(
+                  minHeight: 2,
+                  color: AppTheme.accent,
+                  backgroundColor: AppTheme.border,
+                ),
+              Expanded(
+                child: IndexedStack(
+                  index: _showReader ? 1 : 0,
+                  children: [
+                    WebViewWidget(controller: _webController),
+                    _buildReaderPane(),
+                  ],
                 ),
               ),
-              SizedBox(height: 2),
-              Text(
-                'Nghe truyện nổi trên trình duyệt · Không cần quyền mạng',
-                style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
+              _buildTransportDock(
+                isPlaying: isPlaying,
+                isPaused: isPaused,
+                isLoading: isLoading,
+                percent: percent,
               ),
             ],
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: active ? AppTheme.accent.withValues(alpha: 0.14) : AppTheme.surface,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: active ? AppTheme.accent.withValues(alpha: 0.45) : AppTheme.border,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: active ? AppTheme.accent : AppTheme.inkMuted,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                active ? 'Đang chạy' : 'Đang tắt',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: active ? AppTheme.accent : AppTheme.inkMuted,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
     );
   }
 
-  Widget _buildHeroCard({required bool ready, required bool active}) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: active ? AppTheme.accent.withValues(alpha: 0.65) : AppTheme.border,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildBrowserBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
+      child: Row(
         children: [
-          Text(
-            active ? 'Thanh nổi đã sẵn sàng trên màn hình' : 'Bật thanh nổi đọc truyện',
-            style: const TextStyle(
-              fontSize: 16.5,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.ink,
+          IconButton(
+            tooltip: 'Quay lại',
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+            visualDensity: VisualDensity.compact,
+            onPressed: () async {
+              if (_showReader) {
+                setState(() => _showReader = false);
+              } else if (await _webController.canGoBack()) {
+                await _webController.goBack();
+              }
+            },
+          ),
+          Expanded(
+            child: SizedBox(
+              height: 40,
+              child: TextField(
+                controller: _urlCtrl,
+                style: const TextStyle(fontSize: 13.5, color: AppTheme.ink),
+                textInputAction: TextInputAction.go,
+                onSubmitted: _navigateToInput,
+                decoration: InputDecoration(
+                  hintText: 'Nhập link web hoặc tìm truyện...',
+                  hintStyle: const TextStyle(color: AppTheme.inkMuted),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+                  filled: true,
+                  fillColor: AppTheme.surface,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: const BorderSide(color: AppTheme.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: const BorderSide(color: AppTheme.border),
+                  ),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.refresh_rounded, size: 18, color: AppTheme.inkMuted),
+                    onPressed: () => _webController.reload(),
+                  ),
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'Mở chương truyện trên Brave hoặc Chrome, sau đó chạm nút ▶ trên thanh nổi để nghe, tự cuộn trang và tự sang chương mới.',
-            style: TextStyle(fontSize: 13, color: AppTheme.inkMuted, height: 1.5),
+          IconButton(
+            tooltip: 'Dấu trang',
+            icon: const Icon(Icons.bookmarks_rounded, size: 20, color: AppTheme.inkMuted),
+            visualDensity: VisualDensity.compact,
+            onPressed: _openBookmarks,
           ),
-          const SizedBox(height: 16),
-          SizedBox(
-            height: 50,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: active ? AppTheme.surface2 : AppTheme.accent,
-                foregroundColor: active ? AppTheme.danger : AppTheme.accentInk,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-              ),
-              onPressed: _toggleOverlay,
-              icon: Icon(
-                active ? Icons.visibility_off_rounded : Icons.play_arrow_rounded,
-                size: 22,
-              ),
-              label: Text(
-                !ready
-                    ? 'Cấp đủ 2 quyền bên dưới để bật'
-                    : (active ? 'Tắt thanh nổi đọc truyện' : 'Bật thanh nổi đọc truyện'),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
+          IconButton(
+            tooltip: _showReader ? 'Xem trang web' : 'Khung đọc Audio',
+            icon: Icon(
+              _showReader ? Icons.language_rounded : Icons.menu_book_rounded,
+              size: 21,
+              color: _showReader ? AppTheme.accent : AppTheme.inkMuted,
             ),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _showReader = !_showReader),
+          ),
+          IconButton(
+            tooltip: 'Cài đặt',
+            icon: const Icon(Icons.tune_rounded, size: 21, color: AppTheme.inkMuted),
+            visualDensity: VisualDensity.compact,
+            onPressed: _openSettings,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildPermissionsSection(bool ready) {
-    if (ready && !_showPermissionsExpanded) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => setState(() => _showPermissionsExpanded = true),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppTheme.accent.withValues(alpha: 0.35)),
-          ),
-          child: const Row(
+  Widget _buildReaderPane() {
+    final chunks = _tts.chunks;
+    if (chunks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.verified_user_rounded, size: 19, color: AppTheme.accent),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Đã cấp đủ quyền nổi & Trợ năng (chỉ đọc trình duyệt)',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.ink),
-                ),
+              const Icon(Icons.headphones_rounded, size: 48, color: AppTheme.inkMuted),
+              const SizedBox(height: 12),
+              const Text(
+                'Mở một chương truyện trên trình duyệt rồi bấm nút ▶ bên dưới để nghe.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.inkMuted, fontSize: 15, height: 1.5),
               ),
-              Icon(Icons.expand_more_rounded, size: 20, color: AppTheme.inkMuted),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => setState(() => _showReader = false),
+                icon: const Icon(Icons.language_rounded),
+                label: const Text('Quay lại trình duyệt'),
+              ),
             ],
           ),
         ),
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Quyền hệ thống (cần cấp 1 lần)',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.inkMuted,
-                ),
-              ),
-              if (ready)
-                InkWell(
-                  onTap: () => setState(() => _showPermissionsExpanded = false),
-                  child: const Text(
-                    'Thu gọn',
-                    style: TextStyle(fontSize: 12.5, color: AppTheme.accent),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        _buildPermissionCard(
-          title: '1. Hiển thị trên ứng dụng khác',
-          subtitle: 'Hiện thanh điều khiển nổi trên Brave / Chrome',
-          granted: _status.overlayPermission,
-          onTap: OverlayBridge.requestOverlayPermission,
-        ),
-        const SizedBox(height: 10),
-        _buildPermissionCard(
-          title: '2. Trợ năng (VocaBook Đọc Truyện)',
-          subtitle: 'Đọc văn bản trên trình duyệt, tự cuộn & chuyển chương',
-          granted: _status.accessibilityEnabled,
-          onTap: OverlayBridge.openAccessibilitySettings,
-          extraActionLabel: _status.accessibilityEnabled
-              ? null
-              : 'Android 13+ bị khóa? Mở Thông tin app → ⋮ → Cho phép cài đặt bị hạn chế',
-          onExtraAction: OverlayBridge.openAppDetails,
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSettingsCard() {
-    return Material(
-      color: AppTheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: AppTheme.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-          if (_voices.isNotEmpty) ...[
-            const Text('Giọng đọc tiếng Việt', style: TextStyle(fontSize: 13, color: AppTheme.inkMuted)),
-            const SizedBox(height: 6),
-            DropdownButtonFormField<String>(
-              initialValue: _voices.any((v) => v.name == _settings.selectedVoiceName)
-                  ? _settings.selectedVoiceName
-                  : '',
-              dropdownColor: AppTheme.surface2,
-              items: [
-                const DropdownMenuItem(value: '', child: Text('Mặc định hệ thống (vi-VN)')),
-                ..._voices.map(
-                  (v) => DropdownMenuItem(
-                    value: v.name,
-                    child: Text(v.name, overflow: TextOverflow.ellipsis),
-                  ),
-                ),
-              ],
-              onChanged: (val) {
-                if (val == null || val.isEmpty) {
-                  _updateSettings(_settings.copyWith(clearVoice: true));
-                } else {
-                  final v = _voices.firstWhere((e) => e.name == val);
-                  _updateSettings(_settings.copyWith(
-                    selectedVoiceName: v.name,
-                    selectedVoiceLocale: v.locale,
-                  ));
-                }
-              },
-            ),
-            const SizedBox(height: 14),
-          ],
-
-          _buildSlider(
-            label: 'Tốc độ đọc',
-            valueText: '${_settings.speechRate.toStringAsFixed(2)}×',
-            value: _settings.speechRate,
-            min: 0.6,
-            max: 2.2,
-            divisions: 32,
-            onChanged: (v) => _updateSettings(
-              _settings.copyWith(speechRate: double.parse(v.toStringAsFixed(2))),
-            ),
-          ),
-          _buildSlider(
-            label: 'Cao độ giọng (Pitch)',
-            valueText: _settings.pitch.toStringAsFixed(2),
-            value: _settings.pitch,
-            min: 0.7,
-            max: 1.5,
-            divisions: 16,
-            onChanged: (v) => _updateSettings(
-              _settings.copyWith(pitch: double.parse(v.toStringAsFixed(2))),
-            ),
-          ),
-
-          Align(
-            alignment: Alignment.centerRight,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.accent,
-                side: const BorderSide(color: AppTheme.border),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-              ),
-              onPressed: _speakSample,
-              icon: const Icon(Icons.volume_up_rounded, size: 18),
-              label: const Text('Nghe thử giọng'),
-            ),
-          ),
-
-          const Divider(color: AppTheme.border, height: 24),
-
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Lọc ký hiệu đọc truyện', style: TextStyle(fontSize: 14.5)),
-            subtitle: const Text(
-              'Bỏ ~, *, ***, 【】, emoji; giữ 10~20 → 10 đến 20',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
-            ),
-            value: _settings.cleanStorySymbols,
-            onChanged: (v) => _updateSettings(_settings.copyWith(cleanStorySymbols: v)),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Bắt đầu từ tiêu đề chương & cắt đuôi', style: TextStyle(fontSize: 14.5)),
-            subtitle: const Text(
-              'Bỏ quảng cáo đầu trang và bình luận cuối chương',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
-            ),
-            value: _settings.startFromChapter,
-            onChanged: (v) => _updateSettings(_settings.copyWith(startFromChapter: v)),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Tự động cuộn trang khi đọc hết màn hình', style: TextStyle(fontSize: 14.5)),
-            value: _settings.autoScroll,
-            onChanged: (v) => _updateSettings(_settings.copyWith(autoScroll: v)),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Tự động bấm nút Chương tiếp', style: TextStyle(fontSize: 14.5)),
-            subtitle: const Text(
-              'Cuộn hết chương tự tìm và bấm Chương tiếp trên trình duyệt',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
-            ),
-            value: _settings.autoNextChapter,
-            onChanged: (v) => _updateSettings(_settings.copyWith(autoNextChapter: v)),
-          ),
-        ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPermissionCard({
-    required String title,
-    required String subtitle,
-    required bool granted,
-    required VoidCallback onTap,
-    String? extraActionLabel,
-    VoidCallback? onExtraAction,
-  }) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       decoration: BoxDecoration(
         color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: granted ? AppTheme.accent.withValues(alpha: 0.4) : AppTheme.border,
-        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppTheme.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                granted ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                color: granted ? AppTheme.accent : AppTheme.inkMuted,
+      child: ListView.builder(
+        controller: _readerScrollCtrl,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+        itemCount: chunks.length,
+        itemBuilder: (context, index) {
+          final isActive = index == _tts.currentIndex;
+          return GestureDetector(
+            onTap: () => _tts.seekTo(index),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: isActive ? AppTheme.accentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 2),
-                    Text(subtitle, style: const TextStyle(fontSize: 12.5, color: AppTheme.inkMuted)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: onTap,
-                child: Text(granted ? 'Đã bật' : 'Mở cài đặt'),
-              ),
-            ],
-          ),
-          if (extraActionLabel != null && onExtraAction != null) ...[
-            const SizedBox(height: 6),
-            InkWell(
-              onTap: onExtraAction,
               child: Text(
-                extraActionLabel,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.accent,
-                  decoration: TextDecoration.underline,
+                chunks[index],
+                style: TextStyle(
+                  fontFamily: 'serif',
+                  fontSize: _tts.settings.readerFontSize,
+                  height: 1.65,
+                  color: isActive ? AppTheme.accentSoftInk : AppTheme.ink,
                 ),
               ),
             ),
-          ],
-        ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildSlider({
-    required String label,
-    required String valueText,
-    required double value,
-    required double min,
-    required double max,
-    required int divisions,
-    required ValueChanged<double> onChanged,
+  Widget _buildTransportDock({
+    required bool isPlaying,
+    required bool isPaused,
+    required bool isLoading,
+    required int percent,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: const TextStyle(fontSize: 14, color: AppTheme.ink)),
-            Text(
-              valueText,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.accent,
-                fontFeatures: [FontFeature.tabularFigures()],
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: isPlaying ? AppTheme.accent.withValues(alpha: 0.65) : AppTheme.border,
+        ),
+        boxShadow: const [
+          BoxShadow(color: Color(0x55000000), blurRadius: 16, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: _cycleSpeed,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppTheme.surface2,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '${_tts.settings.speechRate.toStringAsFixed(2)}×',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.ink,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-          ],
-        ),
-        Slider(
-          value: value.clamp(min, max),
-          min: min,
-          max: max,
-          divisions: divisions,
-          onChanged: onChanged,
-        ),
-      ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Lùi câu',
+                icon: const Icon(Icons.fast_rewind_rounded),
+                color: AppTheme.inkMuted,
+                onPressed: _tts.chunks.isNotEmpty ? _tts.rewind : null,
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    shape: const CircleBorder(),
+                    backgroundColor: AppTheme.accent,
+                    foregroundColor: AppTheme.accentInk,
+                  ),
+                  onPressed: isLoading
+                      ? null
+                      : () {
+                          if (isPlaying) {
+                            _tts.pause();
+                          } else if (isPaused && _tts.chunks.isNotEmpty) {
+                            _tts.resume();
+                          } else {
+                            _extractAndStartReading();
+                          }
+                        },
+                  child: isLoading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: AppTheme.accentInk,
+                          ),
+                        )
+                      : Icon(
+                          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                          size: 28,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Tua câu',
+                icon: const Icon(Icons.fast_forward_rounded),
+                color: AppTheme.inkMuted,
+                onPressed: _tts.chunks.isNotEmpty ? _tts.forward : null,
+              ),
+              IconButton(
+                tooltip: 'Chương tiếp',
+                icon: const Icon(Icons.skip_next_rounded),
+                color: AppTheme.inkMuted,
+                onPressed: () => _goToNextChapter(autoRead: isPlaying || isPaused),
+              ),
+            ],
+          ),
+          Text(
+            _tts.chunks.isEmpty ? '0%' : '$percent%',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppTheme.inkMuted,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

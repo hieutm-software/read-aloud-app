@@ -9,6 +9,8 @@ class AppTheme {
   static const Color inkMuted = Color(0xFF8B97AD);
   static const Color accent = Color(0xFF2DD4BF);
   static const Color accentInk = Color(0xFF081414);
+  static const Color accentSoft = Color(0x292DD4BF);
+  static const Color accentSoftInk = Color(0xFFF0FDFA);
   static const Color danger = Color(0xFFFF8A80);
 
   static ThemeData darkTheme() {
