@@ -29,7 +29,7 @@ class GoogleTranslateTts {
   final http.Client _client = http.Client();
   final Random _rng = Random();
   final LinkedHashMap<String, Future<Uint8List>> _cache = LinkedHashMap();
-  static const int _maxCacheEntries = 6;
+  static const int _maxCacheEntries = 30;
   static final RegExp _lengthPattern = RegExp(r'\d+');
   static final RegExp _sidPattern = RegExp(r'"FdrFJe":"(.*?)"');
   static final RegExp _blPattern = RegExp(r'"cfb2h":"(.*?)"');
@@ -174,6 +174,76 @@ class GoogleTranslateTts {
       throw Exception('Empty audio from GoogleTranslate');
     }
     return base64Decode(base64Audio);
+  }
+
+  /// Parses MPEG-1/2/2.5 Layer III frame headers in O(n) to estimate exact MP3
+  /// duration in milliseconds without spawning a native decoder. Returns null
+  /// if no valid MP3 frames are found.
+  static int? estimateMp3DurationMs(Uint8List bytes) {
+    if (bytes.length < 4) return null;
+    var offset = 0;
+
+    // Skip optional ID3v2 header
+    if (bytes.length >= 10 &&
+        bytes[0] == 0x49 &&
+        bytes[1] == 0x44 &&
+        bytes[2] == 0x33) {
+      final tagSize = ((bytes[6] & 0x7F) << 21) |
+          ((bytes[7] & 0x7F) << 14) |
+          ((bytes[8] & 0x7F) << 7) |
+          (bytes[9] & 0x7F);
+      offset = 10 + tagSize;
+    }
+
+    const brMpeg1L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    const brMpeg2L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    const srMpeg1 = [44100, 48000, 32000, 0];
+    const srMpeg2 = [22050, 24000, 16000, 0];
+    const srMpeg25 = [11025, 12000, 8000, 0];
+
+    var totalMs = 0.0;
+    var validFrames = 0;
+
+    while (offset + 4 <= bytes.length) {
+      final b0 = bytes[offset];
+      final b1 = bytes[offset + 1];
+      if (b0 != 0xFF || (b1 & 0xE0) != 0xE0) {
+        offset++;
+        continue;
+      }
+
+      final versionBits = (b1 >> 3) & 0x03; // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+      final layerBits = (b1 >> 1) & 0x03; // 1=Layer III
+      final b2 = bytes[offset + 2];
+      final brIdx = (b2 >> 4) & 0x0F;
+      final srIdx = (b2 >> 2) & 0x03;
+      final padding = (b2 >> 1) & 0x01;
+
+      if (versionBits == 1 || layerBits != 1 || brIdx == 0 || brIdx == 15 || srIdx == 3) {
+        offset++;
+        continue;
+      }
+
+      final isMpeg1 = versionBits == 3;
+      final bitrate = isMpeg1 ? brMpeg1L3[brIdx] : brMpeg2L3[brIdx];
+      final sampleRate = isMpeg1
+          ? srMpeg1[srIdx]
+          : (versionBits == 2 ? srMpeg2[srIdx] : srMpeg25[srIdx]);
+      if (bitrate == 0 || sampleRate == 0) {
+        offset++;
+        continue;
+      }
+
+      final frameSize = ((isMpeg1 ? 144 : 72) * bitrate * 1000 ~/ sampleRate) + padding;
+      if (frameSize < 4 || offset + frameSize > bytes.length) break;
+
+      final samplesPerFrame = isMpeg1 ? 1152 : 576;
+      totalMs += (samplesPerFrame * 1000.0) / sampleRate;
+      validFrames++;
+      offset += frameSize;
+    }
+
+    return validFrames > 0 ? totalMs.round() : null;
   }
 
   void dispose() {

@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:read_aloud_app/core/google_translate_tts.dart';
 import 'package:read_aloud_app/core/story_text_processor.dart';
 
 void main() {
@@ -51,5 +54,31 @@ void main() {
     expect(chunks.length, 2);
     expect(chunks[0].length, lessThanOrEqualTo(160));
     expect(chunks[1].length, greaterThan(60));
+  });
+
+  test('processChapter splits dialogue sentences ending with closing quotes cleanly', () {
+    const dialogue =
+        '"Ngươi thực sự muốn tiến vào cấm địa đó sao?" Hắn khẽ nhíu mày hỏi lại. "Không còn lựa chọn nào khác nữa đâu." Nàng mỉm cười đáp lời rồi bước thẳng về phía trước.';
+    final chunks = StoryTextProcessor.processChapter([dialogue], maxChunkChars: 95);
+    expect(chunks.length, 2);
+    expect(chunks[0], endsWith('hỏi lại.'));
+    expect(chunks[1], startsWith('"Không còn lựa chọn'));
+  });
+
+  test('estimateMp3DurationMs parses valid MPEG2 Layer III frames and rejects junk', () {
+    // MPEG-2 (bits=10), Layer III (bits=01), 32kbps (idx=4), 24kHz (idx=1), no padding
+    // frameSize = (72 * 32000 ~/ 24000) = 96 bytes; 576 samples / 24000 Hz = 24ms per frame
+    const frameSize = 96;
+    const frameCount = 40; // 40 * 24ms = 960ms
+    final buf = Uint8List(frameSize * frameCount);
+    for (var f = 0; f < frameCount; f++) {
+      final off = f * frameSize;
+      buf[off] = 0xFF;
+      buf[off + 1] = 0xF3; // sync + MPEG2 + Layer III + no CRC
+      buf[off + 2] = 0x44; // bitrate idx 4 (32kbps) + sampleRate idx 1 (24kHz) + pad 0
+      buf[off + 3] = 0xC0;
+    }
+    expect(GoogleTranslateTts.estimateMp3DurationMs(buf), 960);
+    expect(GoogleTranslateTts.estimateMp3DurationMs(Uint8List.fromList([1, 2, 3, 4])), isNull);
   });
 }

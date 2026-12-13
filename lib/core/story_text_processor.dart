@@ -38,7 +38,7 @@ class StoryTextProcessor {
   static final RegExp _multiNewlinePattern = RegExp(r'\r?\n+');
   static final RegExp _paddedNewlinePattern = RegExp(r' *\r?\n *');
   static final RegExp _excessNewlinePattern = RegExp(r'\n{3,}');
-  static final RegExp _sentenceSplitPattern = RegExp(r'(?<=[.!?…])\s+');
+  static final RegExp _sentenceSplitPattern = RegExp(r'(?<=[.!?…]["”’)\]]*)\s+');
   static final RegExp _trailingWordCharPattern = RegExp(r'[\p{L}\p{N})”"’]$', unicode: true);
 
   static List<String> trimToChapterStart(List<String> texts) {
@@ -151,7 +151,7 @@ class StoryTextProcessor {
     List<String> rawParagraphs, {
     bool startFromChapter = true,
     bool cleanSymbols = true,
-    int maxChunkChars = 190,
+    int maxChunkChars = 195,
   }) {
     var paragraphs = rawParagraphs
         .map((p) => p.trim())
