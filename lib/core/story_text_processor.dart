@@ -150,7 +150,7 @@ class StoryTextProcessor {
     List<String> rawParagraphs, {
     bool startFromChapter = true,
     bool cleanSymbols = true,
-    int maxChunkChars = 340,
+    int maxChunkChars = 190,
   }) {
     var paragraphs = rawParagraphs
         .map((p) => p.trim())
@@ -169,18 +169,47 @@ class StoryTextProcessor {
           .toList();
     }
 
-    final chunks = <String>[];
+    // Flatten to clean lines and ensure natural sentence-ending punctuation
+    final lines = <String>[];
     for (final para in paragraphs) {
       for (final line in para.split(_multiNewlinePattern)) {
-        final trimmed = line.trim();
+        var trimmed = line.trim();
         if (trimmed.isEmpty) continue;
-        if (trimmed.length <= maxChunkChars) {
-          chunks.add(trimmed);
-        } else {
-          chunks.addAll(_splitLongParagraph(trimmed, maxChunkChars));
+        if (RegExp(r'[\p{L}\p{N})”"’]$', unicode: true).hasMatch(trimmed)) {
+          trimmed = '$trimmed.';
         }
+        lines.add(trimmed);
       }
     }
+
+    // Pack short consecutive paragraphs together up to maxChunkChars for smooth, continuous speech
+    final chunks = <String>[];
+    final pending = StringBuffer();
+
+    void flushPending() {
+      if (pending.isNotEmpty) {
+        chunks.add(pending.toString());
+        pending.clear();
+      }
+    }
+
+    for (final line in lines) {
+      if (line.length <= maxChunkChars) {
+        if (pending.isEmpty) {
+          pending.write(line);
+        } else if (pending.length + 1 + line.length <= maxChunkChars) {
+          pending.write('\n');
+          pending.write(line);
+        } else {
+          flushPending();
+          pending.write(line);
+        }
+      } else {
+        flushPending();
+        chunks.addAll(_splitLongParagraph(line, maxChunkChars));
+      }
+    }
+    flushPending();
     return chunks;
   }
 

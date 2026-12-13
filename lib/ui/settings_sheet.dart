@@ -84,7 +84,22 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  if (voices.isNotEmpty) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Giọng Google Dịch (mượt như PC)', style: TextStyle(fontSize: 14.5)),
+                    subtitle: const Text(
+                      'Tự động đọc nối tiếp không khựng; tắt để dùng Android TTS offline',
+                      style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
+                    ),
+                    value: s.useGoogleTranslate,
+                    onChanged: (v) => widget.controller.updateSettings(
+                      s.copyWith(useGoogleTranslate: v),
+                      restartChunk: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  if (!s.useGoogleTranslate && voices.isNotEmpty) ...[
                     const Text(
                       'Giọng đọc tiếng Việt (Android TTS)',
                       style: TextStyle(fontSize: 13, color: AppTheme.inkMuted),

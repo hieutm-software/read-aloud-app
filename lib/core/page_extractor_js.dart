@@ -13,15 +13,27 @@ class PageExtractorJs {
 
   function extractFromRoot(root) {
     const paragraphs = [];
+    const seenEls = new Set();
     const blocks = root.querySelectorAll('h1, h2, h3, p, div');
     for (const el of blocks) {
       if (el.closest(skipSelector)) continue;
       if (!isVisible(el)) continue;
-      if (el.tagName === 'DIV' && el.querySelector('p, h1, h2, h3, div')) continue;
-      const text = (el.innerText || '').trim();
-      if (text.length >= 2) {
-        for (const part of text.split(/\r?\n{2,}/)) {
-          const clean = part.trim();
+      // Skip containers that wrap other block elements to prevent duplicate/fragmented reads
+      if (el.querySelector('p, h1, h2, h3, div, ul, ol')) continue;
+      // Skip if an ancestor block was already collected
+      let parent = el.parentElement;
+      let alreadyCovered = false;
+      while (parent && parent !== root) {
+        if (seenEls.has(parent)) { alreadyCovered = true; break; }
+        parent = parent.parentElement;
+      }
+      if (alreadyCovered) continue;
+      seenEls.add(el);
+
+      const raw = (el.innerText || '').trim();
+      if (raw.length >= 2) {
+        for (const part of raw.split(/\r?\n+/)) {
+          const clean = part.replace(/\s+/g, ' ').trim();
           if (clean.length >= 2) paragraphs.push(clean);
         }
       }

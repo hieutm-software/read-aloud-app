@@ -186,6 +186,7 @@ class _HomeScreenState extends State<HomeScreen> {
         rawParas,
         startFromChapter: _tts.settings.startFromChapter,
         cleanSymbols: _tts.settings.cleanStorySymbols,
+        maxChunkChars: _tts.settings.useGoogleTranslate ? 190 : 340,
       );
 
       if (chunks.isEmpty) {

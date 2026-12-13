@@ -23,6 +23,7 @@ class AppSettings {
     BookmarkItem(title: 'Dịch Tiếng Hoa', url: 'https://dichtienghoa.net/'),
   ];
 
+  final bool useGoogleTranslate;
   final double speechRate;
   final double pitch;
   final bool cleanStorySymbols;
@@ -37,6 +38,7 @@ class AppSettings {
   final List<BookmarkItem> bookmarks;
 
   const AppSettings({
+    this.useGoogleTranslate = true,
     this.speechRate = 1.0,
     this.pitch = 1.0,
     this.cleanStorySymbols = true,
@@ -52,6 +54,7 @@ class AppSettings {
   });
 
   AppSettings copyWith({
+    bool? useGoogleTranslate,
     double? speechRate,
     double? pitch,
     bool? cleanStorySymbols,
@@ -67,6 +70,7 @@ class AppSettings {
     bool clearVoice = false,
   }) {
     return AppSettings(
+      useGoogleTranslate: useGoogleTranslate ?? this.useGoogleTranslate,
       speechRate: speechRate ?? this.speechRate,
       pitch: pitch ?? this.pitch,
       cleanStorySymbols: cleanStorySymbols ?? this.cleanStorySymbols,
@@ -100,6 +104,7 @@ class AppSettings {
     }
 
     return AppSettings(
+      useGoogleTranslate: prefs.getBool('useGoogleTranslate') ?? true,
       speechRate: prefs.getDouble('speechRate') ?? 1.0,
       pitch: prefs.getDouble('pitch') ?? 1.0,
       cleanStorySymbols: prefs.getBool('cleanStorySymbols') ?? true,
@@ -117,6 +122,7 @@ class AppSettings {
 
   Future<void> save() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('useGoogleTranslate', useGoogleTranslate);
     await prefs.setDouble('speechRate', speechRate);
     await prefs.setDouble('pitch', pitch);
     await prefs.setBool('cleanStorySymbols', cleanStorySymbols);
