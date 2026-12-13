@@ -35,12 +35,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
       animation: widget.controller,
       builder: (context, _) {
         final s = widget.controller.settings;
-        final voices = widget.controller.vietnameseVoices;
 
         return DraggableScrollableSheet(
-          initialChildSize: 0.78,
-          minChildSize: 0.5,
-          maxChildSize: 0.92,
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
+          maxChildSize: 0.9,
           expand: false,
           builder: (context, scrollController) {
             return Material(
@@ -84,67 +83,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Giọng Google Dịch (mượt như PC)', style: TextStyle(fontSize: 14.5)),
-                    subtitle: const Text(
-                      'Tự động đọc nối tiếp không khựng; tắt để dùng Android TTS offline',
-                      style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
-                    ),
-                    value: s.useGoogleTranslate,
-                    onChanged: (v) => widget.controller.updateSettings(
-                      s.copyWith(useGoogleTranslate: v),
-                      restartChunk: true,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  if (!s.useGoogleTranslate && voices.isNotEmpty) ...[
-                    const Text(
-                      'Giọng đọc tiếng Việt (Android TTS)',
-                      style: TextStyle(fontSize: 13, color: AppTheme.inkMuted),
-                    ),
-                    const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
-                      initialValue: voices.any((v) => v.name == s.selectedVoiceName)
-                          ? s.selectedVoiceName
-                          : '',
-                      dropdownColor: AppTheme.surface2,
-                      items: [
-                        const DropdownMenuItem(
-                          value: '',
-                          child: Text('Mặc định hệ thống (vi-VN)'),
-                        ),
-                        ...voices.map(
-                          (v) => DropdownMenuItem(
-                            value: v.name,
-                            child: Text(v.name, overflow: TextOverflow.ellipsis),
-                          ),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val == null || val.isEmpty) {
-                          widget.controller.updateSettings(
-                            s.copyWith(clearVoice: true),
-                            restartChunk: true,
-                          );
-                        } else {
-                          final chosen = voices.firstWhere((v) => v.name == val);
-                          widget.controller.updateSettings(
-                            s.copyWith(
-                              selectedVoiceName: chosen.name,
-                              selectedVoiceLocale: chosen.locale,
-                            ),
-                            restartChunk: true,
-                          );
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 14),
-                  ],
-
                   _buildSlider(
-                    label: 'Tốc độ đọc',
+                    label: 'Tốc độ đọc (Google Tiếng Việt)',
                     valueText: '${s.speechRate.toStringAsFixed(2)}×',
                     value: s.speechRate,
                     min: 0.6,
@@ -152,19 +92,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     divisions: 32,
                     onChanged: (v) => widget.controller.updateSettings(
                       s.copyWith(speechRate: double.parse(v.toStringAsFixed(2))),
-                      restartChunk: true,
-                    ),
-                  ),
-                  _buildSlider(
-                    label: 'Cao độ giọng (Pitch)',
-                    valueText: s.pitch.toStringAsFixed(2),
-                    value: s.pitch,
-                    min: 0.7,
-                    max: 1.5,
-                    divisions: 16,
-                    onChanged: (v) => widget.controller.updateSettings(
-                      s.copyWith(pitch: double.parse(v.toStringAsFixed(2))),
-                      restartChunk: true,
                     ),
                   ),
                   _buildSlider(

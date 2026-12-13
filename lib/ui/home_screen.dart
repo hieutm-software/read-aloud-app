@@ -97,6 +97,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
     _tts.onChapterCompleted = _handleChapterCompleted;
+    _tts.onPlaybackError = _showToast;
     _tts.addListener(_onTtsChanged);
     _initApp();
   }
@@ -186,7 +187,7 @@ class _HomeScreenState extends State<HomeScreen> {
         rawParas,
         startFromChapter: _tts.settings.startFromChapter,
         cleanSymbols: _tts.settings.cleanStorySymbols,
-        maxChunkChars: _tts.settings.useGoogleTranslate ? 190 : 340,
+        maxChunkChars: 195,
       );
 
       if (chunks.isEmpty) {
@@ -264,7 +265,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     _tts.updateSettings(
       _tts.settings.copyWith(speechRate: next),
-      restartChunk: true,
     );
   }
 
