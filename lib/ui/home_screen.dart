@@ -221,6 +221,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       final decoded = _decodeJsJson(rawResult);
       if (decoded is! Map) {
+        await _tts.stop();
         _showToast('Không tìm thấy nút Chương tiếp theo.');
         return;
       }
@@ -234,8 +235,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _tts.setLoading();
         await Future<void>.delayed(const Duration(milliseconds: 1500));
         if (mounted) await _extractAndStartReading();
+      } else {
+        await _tts.stop();
       }
     } catch (e) {
+      await _tts.stop();
       _showToast('Không thể chuyển chương: $e');
     }
   }

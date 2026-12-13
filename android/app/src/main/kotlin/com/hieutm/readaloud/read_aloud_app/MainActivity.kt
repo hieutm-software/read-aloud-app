@@ -10,18 +10,31 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.hieutm.vocabook/screen")
             .setMethodCallHandler { call, result ->
-                if (call.method == "setKeepScreenOn") {
-                    val enable = call.argument<Boolean>("enable") ?: false
-                    runOnUiThread {
-                        if (enable) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                when (call.method) {
+                    "setKeepScreenOn" -> {
+                        val enable = call.argument<Boolean>("enable") ?: false
+                        runOnUiThread {
+                            if (enable) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
                         }
+                        result.success(true)
                     }
-                    result.success(true)
-                } else {
-                    result.notImplemented()
+                    "setBackgroundAudio" -> {
+                        val enable = call.argument<Boolean>("enable") ?: false
+                        val title = call.argument<String>("title") ?: "Đang đọc truyện nền"
+                        runCatching {
+                            if (enable) {
+                                MediaPlaybackService.start(this, title)
+                            } else {
+                                MediaPlaybackService.stop(this)
+                            }
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
                 }
             }
     }

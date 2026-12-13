@@ -71,10 +71,7 @@ class TtsController extends ChangeNotifier {
       if (ps.processingState == ProcessingState.completed &&
           _state == PlaybackState.playing &&
           _nextFetchIndex >= _chunks.length) {
-        _state = PlaybackState.stopped;
-        _syncKeepScreenOn();
-        notifyListeners();
-        onChapterCompleted?.call();
+        _handlePlaybackCompleted();
       }
     });
 
@@ -282,10 +279,7 @@ class TtsController extends ChangeNotifier {
           _state == PlaybackState.playing &&
           _player.processingState == ProcessingState.completed &&
           _nextFetchIndex >= _chunks.length) {
-        _state = PlaybackState.stopped;
-        await _syncKeepScreenOn();
-        notifyListeners();
-        onChapterCompleted?.call();
+        _handlePlaybackCompleted();
       }
     } finally {
       if (session == _playbackSession) {
@@ -342,10 +336,30 @@ class TtsController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _handlePlaybackCompleted() {
+    if (_settings.autoNextChapter && onChapterCompleted != null) {
+      // Keep Foreground MediaPlaybackService alive across chapter transition when screen is off
+      _state = PlaybackState.loading;
+      notifyListeners();
+      onChapterCompleted!.call();
+    } else {
+      _state = PlaybackState.stopped;
+      unawaited(_syncKeepScreenOn());
+      notifyListeners();
+    }
+  }
+
   Future<void> _syncKeepScreenOn() async {
+    final isActive = _state == PlaybackState.playing || _state == PlaybackState.loading;
     try {
       await _screenChannel.invokeMethod('setKeepScreenOn', {
         'enable': _state == PlaybackState.playing && _settings.keepScreenOn,
+      });
+    } catch (_) {}
+    try {
+      await _screenChannel.invokeMethod('setBackgroundAudio', {
+        'enable': isActive,
+        'title': _chunks.isNotEmpty ? _chunks.first.split('\n').first : 'Đang đọc truyện nền',
       });
     } catch (_) {}
   }
@@ -361,6 +375,7 @@ class TtsController extends ChangeNotifier {
     }
     _sessionFiles.clear();
     _screenChannel.invokeMethod('setKeepScreenOn', {'enable': false}).catchError((_) {});
+    _screenChannel.invokeMethod('setBackgroundAudio', {'enable': false}).catchError((_) {});
     super.dispose();
   }
 }
