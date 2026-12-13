@@ -24,12 +24,6 @@ class AppTheme {
         onSurface: ink,
         error: danger,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: bg,
-        foregroundColor: ink,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-      ),
       sliderTheme: SliderThemeData(
         activeTrackColor: accent,
         inactiveTrackColor: border,
@@ -43,23 +37,6 @@ class AppTheme {
           (states) => states.contains(WidgetState.selected) ? accent : border,
         ),
         trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: bg,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: accent, width: 1.5),
-        ),
       ),
     );
   }

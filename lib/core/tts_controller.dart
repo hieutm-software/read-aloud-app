@@ -10,10 +10,6 @@ import 'google_translate_tts.dart';
 
 enum PlaybackState { stopped, playing, paused, loading }
 
-/// Native gapless ExoPlayer playlist backed by parallel chapter preloading.
-/// Plays chunk 0 immediately while synthesizing all remaining chunks of the
-/// chapter in parallel batches (3 concurrent) and appending them directly
-/// into ExoPlayer's playlist for 0ms transitions between segments.
 class TtsController extends ChangeNotifier {
   static const _screenChannel = MethodChannel('com.hieutm.vocabook/screen');
 
@@ -46,8 +42,6 @@ class TtsController extends ChangeNotifier {
   bool _isFillingBuffer = false;
   bool _initialized = false;
 
-  /// Sliding-window lookahead (chunks) to keep 0ms gapless playback while
-  /// saving 60-85% mobile data when stopping early or skipping chapters.
   static const int _aheadWindow = 6;
   static const int _batchSize = 3;
 
@@ -67,7 +61,6 @@ class TtsController extends ChangeNotifier {
       if (globalIdx != _currentIndex && globalIdx >= 0 && globalIdx < _chunks.length) {
         _currentIndex = globalIdx;
         notifyListeners();
-        // Top up sliding lookahead buffer as playback advances
         if (_state == PlaybackState.playing) {
           unawaited(_ensureLookaheadBuffer(_playbackSession));
         }
@@ -77,7 +70,6 @@ class TtsController extends ChangeNotifier {
     _stateSub = _player.playerStateStream.listen((ps) {
       if (ps.processingState == ProcessingState.completed &&
           _state == PlaybackState.playing) {
-        // Only treat as chapter finished if all remaining chunks have been appended
         if (_playlistStartOffset + _loadedCount >= _chunks.length) {
           _state = PlaybackState.stopped;
           _syncKeepScreenOn();
@@ -177,7 +169,6 @@ class TtsController extends ChangeNotifier {
     final localIdx = target - _playlistStartOffset;
 
     if (localIdx >= 0 && localIdx < _loadedCount && _state != PlaybackState.stopped) {
-      // Already preloaded in ExoPlayer's native playlist -> instant seek!
       _currentIndex = target;
       notifyListeners();
       await _player.seek(Duration.zero, index: localIdx);
@@ -209,7 +200,6 @@ class TtsController extends ChangeNotifier {
 
   Future<void> _startGaplessSession(int startIndex, int session) async {
     try {
-      // Synthesize the first chunk immediately so playback starts fast (~300ms)
       final firstSource = await _synthesizeChunkSource(startIndex, session);
       if (session != _playbackSession) return;
 
@@ -224,8 +214,6 @@ class TtsController extends ChangeNotifier {
       notifyListeners();
       unawaited(_player.play());
 
-      // Preload only a sliding lookahead window (6 chunks ahead) in batches of 3
-      // for 0ms gapless transitions without wasting data on unread tail chunks.
       unawaited(_ensureLookaheadBuffer(session));
     } catch (e) {
       debugPrint('GoogleTranslate TTS start error: $e');
@@ -280,18 +268,15 @@ class TtsController extends ChangeNotifier {
           if (session != _playbackSession) return;
           _loadedCount += sources.length;
 
-          // If playback briefly caught up to download on slow 4G, resume seamlessly
           if (wasCompletedWaiting) {
             await _player.seek(Duration.zero, index: resumeIdx);
             unawaited(_player.play());
           }
         } else {
-          // Count skipped failed chunks so chapter completion can still trigger
           _loadedCount += (end - start);
         }
       }
 
-      // If playback already finished before the final batch completed, trigger completion
       if (session == _playbackSession &&
           _state == PlaybackState.playing &&
           _player.processingState == ProcessingState.completed &&
@@ -319,7 +304,6 @@ class TtsController extends ChangeNotifier {
     }
 
     final fileSource = AudioSource.file(file.path);
-    // Trim small baked-in leading/trailing silence from Google Translate MP3s
     final durationMs = GoogleTranslateTts.estimateMp3DurationMs(bytes);
     if (durationMs != null && durationMs > 650) {
       return ClippingAudioSource(

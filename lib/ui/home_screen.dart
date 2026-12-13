@@ -46,7 +46,6 @@ class _HomeScreenState extends State<HomeScreen> {
           extentOffset: _urlCtrl.text.length,
         );
       } else {
-        // Restore actual current URL when user dismisses URL bar without submitting
         _urlCtrl.text = _currentUrl;
       }
     });
@@ -59,7 +58,6 @@ class _HomeScreenState extends State<HomeScreen> {
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
             if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
-              // Block non-web schemes (intent://, file://, tel:, javascript:) from ad redirects
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;
@@ -69,7 +67,6 @@ class _HomeScreenState extends State<HomeScreen> {
             final prevBase = _currentUrl.split('#').first;
             final nextBase = url.split('#').first;
             if (prevBase != nextBase && !_pendingAutoRead && _tts.chunks.isNotEmpty) {
-              // User navigated to a different chapter/page: clear stale chapter queue
               _tts.stop(clearQueue: true);
             }
             setState(() {
@@ -214,10 +211,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _handleChapterCompleted() async {
     if (!_tts.settings.autoNextChapter) return;
-    await _goToNextChapter(autoRead: true);
+    await _goToNextChapter();
   }
 
-  Future<void> _goToNextChapter({required bool autoRead}) async {
+  Future<void> _goToNextChapter() async {
     try {
       final rawResult = await _webController.runJavaScriptReturningResult(
         PageExtractorJs.findNextChapterJs,
@@ -230,10 +227,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final action = decoded['action']?.toString();
       if (action == 'navigate' && decoded['url'] != null) {
-        _pendingAutoRead = autoRead;
+        _pendingAutoRead = true;
         _tts.setLoading();
         await _webController.loadRequest(Uri.parse(decoded['url'].toString()));
-      } else if (action == 'click' && autoRead) {
+      } else if (action == 'click') {
         _tts.setLoading();
         await Future<void>.delayed(const Duration(milliseconds: 1500));
         if (mounted) await _extractAndStartReading();

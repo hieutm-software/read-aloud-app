@@ -18,9 +18,7 @@ class PageExtractorJs {
     for (const el of blocks) {
       if (el.closest(skipSelector)) continue;
       if (!isVisible(el)) continue;
-      // Skip containers that wrap other block elements to prevent duplicate/fragmented reads
       if (el.querySelector('p, h1, h2, h3, div, ul, ol')) continue;
-      // Skip if an ancestor block was already collected
       let parent = el.parentElement;
       let alreadyCovered = false;
       while (parent && parent !== root) {

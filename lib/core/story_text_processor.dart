@@ -118,14 +118,14 @@ class StoryTextProcessor {
     return texts;
   }
 
-  static String cleanStorySymbols(String text, {bool isVietnamese = true}) {
+  static String cleanStorySymbols(String text) {
     if (text.isEmpty) return '';
     final cleaned = text
         .replaceAll(_urlPattern, '')
         .replaceAll(_dividerLinePattern, '')
         .replaceAllMapped(
           _numericTildePattern,
-          (m) => isVietnamese ? '${m[1]} đến ${m[2]}' : '${m[1]} - ${m[2]}',
+          (m) => '${m[1]} đến ${m[2]}',
         )
         .replaceAll(_tildePattern, '')
         .replaceAll(_inlineDividerPattern, ' ')
@@ -170,7 +170,6 @@ class StoryTextProcessor {
           .toList();
     }
 
-    // Flatten to clean lines and ensure natural sentence-ending punctuation
     final lines = <String>[];
     for (final para in paragraphs) {
       for (final line in para.split(_multiNewlinePattern)) {
@@ -183,7 +182,6 @@ class StoryTextProcessor {
       }
     }
 
-    // Pack short consecutive paragraphs together up to maxChunkChars for smooth, continuous speech
     final chunks = <String>[];
     final pending = StringBuffer();
 
@@ -249,7 +247,6 @@ class StoryTextProcessor {
     final result = <String>[];
     var remaining = text.trim();
     while (remaining.length > maxChars) {
-      // Aim for balanced halves instead of a full chunk + tiny awkward orphan tail
       final partsNeeded = (remaining.length / maxChars).ceil();
       final ideal = (remaining.length / partsNeeded).ceil().clamp(maxChars ~/ 2, maxChars);
 

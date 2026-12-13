@@ -1,5 +1,5 @@
 name: read_aloud_app
-description: "VocaBook — clean Android novel browser & audio reader using Android TTS."
+description: "VocaBook — clean Android novel browser & audio reader."
 publish_to: 'none'
 version: 1.0.0+1
 

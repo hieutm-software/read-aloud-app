@@ -176,14 +176,10 @@ class GoogleTranslateTts {
     return base64Decode(base64Audio);
   }
 
-  /// Parses MPEG-1/2/2.5 Layer III frame headers in O(n) to estimate exact MP3
-  /// duration in milliseconds without spawning a native decoder. Returns null
-  /// if no valid MP3 frames are found.
   static int? estimateMp3DurationMs(Uint8List bytes) {
     if (bytes.length < 4) return null;
     var offset = 0;
 
-    // Skip optional ID3v2 header
     if (bytes.length >= 10 &&
         bytes[0] == 0x49 &&
         bytes[1] == 0x44 &&
@@ -212,8 +208,8 @@ class GoogleTranslateTts {
         continue;
       }
 
-      final versionBits = (b1 >> 3) & 0x03; // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
-      final layerBits = (b1 >> 1) & 0x03; // 1=Layer III
+      final versionBits = (b1 >> 3) & 0x03;
+      final layerBits = (b1 >> 1) & 0x03;
       final b2 = bytes[offset + 2];
       final brIdx = (b2 >> 4) & 0x0F;
       final srIdx = (b2 >> 2) & 0x03;
