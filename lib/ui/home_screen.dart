@@ -66,6 +66,12 @@ class _HomeScreenState extends State<HomeScreen> {
           },
           onPageStarted: (url) {
             if (!mounted) return;
+            final prevBase = _currentUrl.split('#').first;
+            final nextBase = url.split('#').first;
+            if (prevBase != nextBase && !_pendingAutoRead && _tts.chunks.isNotEmpty) {
+              // User navigated to a different chapter/page: clear stale chapter queue
+              _tts.stop(clearQueue: true);
+            }
             setState(() {
               _pageLoading = true;
               _currentUrl = url;

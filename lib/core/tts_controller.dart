@@ -151,13 +151,21 @@ class TtsController extends ChangeNotifier {
       unawaited(_ensureLookaheadBuffer(_playbackSession));
     } else {
       final session = ++_playbackSession;
+      _playlistStartOffset = _currentIndex;
+      _nextFetchIndex = _currentIndex;
       await _startGaplessSession(_currentIndex, session);
     }
   }
 
-  Future<void> stop() async {
+  Future<void> stop({bool clearQueue = false}) async {
     _playbackSession++;
     _state = PlaybackState.stopped;
+    _currentIndex = 0;
+    _playlistStartOffset = 0;
+    _nextFetchIndex = 0;
+    if (clearQueue) {
+      _chunks = const [];
+    }
     await _resetPlayerAndFiles();
     await _syncKeepScreenOn();
     notifyListeners();

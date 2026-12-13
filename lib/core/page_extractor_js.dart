@@ -140,9 +140,9 @@ class PageExtractorJs {
     }
   }
 
-  const strongPattern = /^(?:chương\s*(?:tiếp(?:\s*theo)?|sau|kế(?:\s*tiếp)?)|tập\s*(?:tiếp(?:\s*theo)?|sau)|next\s*chapter|next\s*ch\.?)(?:\s*[»›>→]+)?$/i;
-  const loosePattern = /(?:chương\s*(?:tiếp|sau|kế)|tập\s*(?:tiếp|sau)|next\s*chapter)/i;
-  const prevPattern = /(?:chương\s*trước|tập\s*trước|prev(?:ious)?|quay\s*lại|mục\s*lục|danh\s*sách)/i;
+  const strongPattern = /^(?:(?:chương|tập)\s*(?:tiếp(?:\s*theo)?|sau|kế(?:\s*tiếp)?)|next\s*chapter|next\s*ch\.?|(?:sau|tiếp(?:\s*theo)?|next)(?:\s*[»›>→➡➔➜]+)?)(?:\s*[»›>→➡➔➜]+)?$/i;
+  const loosePattern = /(?:chương\s*(?:tiếp|sau|kế)|tập\s*(?:tiếp|sau)|next\s*chapter|(?:^|\s)(?:sau|tiếp)\s*[»›>→➡➔➜]+)/i;
+  const prevPattern = /(?:chương\s*trước|tập\s*trước|^\s*[←⬅«‹<]*\s*trước\b|prev(?:ious)?|quay\s*lại|mục\s*lục|danh\s*sách)/i;
 
   let bestEl = null;
   let bestScore = 0;
