@@ -30,7 +30,7 @@ class GoogleTranslateTts {
   final http.Client _client = http.Client();
   final Random _rng = Random();
   final LinkedHashMap<String, Future<Uint8List>> _cache = LinkedHashMap();
-  static const int _maxCacheEntries = 30;
+  static const int _maxCacheEntries = 45;
   static final RegExp _lengthPattern = RegExp(r'\d+');
   static final RegExp _sidPattern = RegExp(r'"FdrFJe":"(.*?)"');
   static final RegExp _blPattern = RegExp(r'"cfb2h":"(.*?)"');

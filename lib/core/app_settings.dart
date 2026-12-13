@@ -30,6 +30,8 @@ class AppSettings {
   final bool keepScreenOn;
   final double readerFontSize;
   final String lastUrl;
+  final String lastReadUrl;
+  final int lastReadIndex;
   final List<BookmarkItem> bookmarks;
 
   const AppSettings({
@@ -40,6 +42,8 @@ class AppSettings {
     this.keepScreenOn = true,
     this.readerFontSize = 18.0,
     this.lastUrl = defaultHomeUrl,
+    this.lastReadUrl = '',
+    this.lastReadIndex = 0,
     this.bookmarks = defaultBookmarks,
   });
 
@@ -51,6 +55,8 @@ class AppSettings {
     bool? keepScreenOn,
     double? readerFontSize,
     String? lastUrl,
+    String? lastReadUrl,
+    int? lastReadIndex,
     List<BookmarkItem>? bookmarks,
   }) {
     return AppSettings(
@@ -61,6 +67,8 @@ class AppSettings {
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
       readerFontSize: readerFontSize ?? this.readerFontSize,
       lastUrl: lastUrl ?? this.lastUrl,
+      lastReadUrl: lastReadUrl ?? this.lastReadUrl,
+      lastReadIndex: lastReadIndex ?? this.lastReadIndex,
       bookmarks: bookmarks ?? this.bookmarks,
     );
   }
@@ -90,6 +98,8 @@ class AppSettings {
       keepScreenOn: prefs.getBool('keepScreenOn') ?? true,
       readerFontSize: prefs.getDouble('readerFontSize') ?? 18.0,
       lastUrl: prefs.getString('lastUrl') ?? defaultHomeUrl,
+      lastReadUrl: prefs.getString('lastReadUrl') ?? '',
+      lastReadIndex: prefs.getInt('lastReadIndex') ?? 0,
       bookmarks: bookmarks,
     );
   }
@@ -103,6 +113,8 @@ class AppSettings {
     await prefs.setBool('keepScreenOn', keepScreenOn);
     await prefs.setDouble('readerFontSize', readerFontSize);
     await prefs.setString('lastUrl', lastUrl);
+    await prefs.setString('lastReadUrl', lastReadUrl);
+    await prefs.setInt('lastReadIndex', lastReadIndex);
     await prefs.setString(
       'bookmarks',
       jsonEncode(bookmarks.map((b) => b.toJson()).toList()),

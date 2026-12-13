@@ -37,25 +37,30 @@ class TtsController extends ChangeNotifier {
   void Function(String message)? onPlaybackError;
 
   int _nextFetchIndex = 0;
+  int _sessionStartIndex = 0;
   int _playbackSession = 0;
   bool _isFillingBuffer = false;
+  bool _hasStartedPlaying = false;
   bool _initialized = false;
+  String _currentChapterUrl = '';
 
   DateTime? _sleepEndTime;
   Timer? _sleepExpiryTimer;
   Timer? _sleepTickTimer;
+  Timer? _saveDebounce;
+
+  final ValueNotifier<Duration?> sleepRemainingNotifier = ValueNotifier<Duration?>(null);
 
   bool get isSleepTimerActive => _sleepEndTime != null;
 
-  Duration? get sleepRemaining {
-    final end = _sleepEndTime;
-    if (end == null) return null;
-    final left = end.difference(DateTime.now());
-    return left.isNegative ? Duration.zero : left;
-  }
+  Duration? get sleepRemaining => sleepRemainingNotifier.value;
 
+  static const int _initialAheadWindow = 3;
   static const int _aheadWindow = 6;
   static const int _batchSize = 3;
+
+  int get _effectiveAheadWindow =>
+      (_currentIndex - _sessionStartIndex) < 1 ? _initialAheadWindow : _aheadWindow;
 
   double get progress =>
       _chunks.isEmpty ? 0.0 : ((_currentIndex + 1) / _chunks.length).clamp(0.0, 1.0);
@@ -68,11 +73,27 @@ class TtsController extends ChangeNotifier {
     _settings = await AppSettings.load();
     unawaited(_cleanupOrphanTempFiles());
 
+    _screenChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onMediaAction') {
+        final action = call.arguments?.toString();
+        if (action == 'toggle') {
+          if (_state == PlaybackState.playing) {
+            await pause();
+          } else if (_state == PlaybackState.paused && _chunks.isNotEmpty) {
+            await resume();
+          }
+        } else if (action == 'stop') {
+          await stop(resetSavedPosition: true);
+        }
+      }
+    });
+
     _indexSub = _player.currentIndexStream.listen((idx) {
       if (idx == null || idx < 0 || idx >= _playlistChunkIndices.length) return;
       final globalIdx = _playlistChunkIndices[idx];
       if (globalIdx != _currentIndex && globalIdx >= 0 && globalIdx < _chunks.length) {
         _currentIndex = globalIdx;
+        _recordReadProgress(globalIdx);
         notifyListeners();
         if (_state == PlaybackState.playing) {
           unawaited(_ensureLookaheadBuffer(_playbackSession));
@@ -81,9 +102,22 @@ class TtsController extends ChangeNotifier {
     });
 
     _stateSub = _player.playerStateStream.listen((ps) {
+      if (ps.playing && _state == PlaybackState.playing) {
+        _hasStartedPlaying = true;
+      } else if (_hasStartedPlaying &&
+          !ps.playing &&
+          ps.processingState == ProcessingState.ready &&
+          _state == PlaybackState.playing) {
+        _hasStartedPlaying = false;
+        _state = PlaybackState.paused;
+        unawaited(_syncKeepScreenOn());
+        notifyListeners();
+        return;
+      }
       if (ps.processingState == ProcessingState.completed &&
           _state == PlaybackState.playing &&
           _nextFetchIndex >= _chunks.length) {
+        _hasStartedPlaying = false;
         _handlePlaybackCompleted();
       }
     });
@@ -91,12 +125,20 @@ class TtsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateSettings(AppSettings updated) async {
+  Future<void> updateSettings(AppSettings updated, {bool debounceSave = false}) async {
     _settings = updated;
-    await _settings.save();
     _player.setSpeed(_effectiveSpeed).catchError((_) {});
     await _syncKeepScreenOn();
     notifyListeners();
+
+    _saveDebounce?.cancel();
+    if (debounceSave) {
+      _saveDebounce = Timer(const Duration(milliseconds: 250), () {
+        unawaited(_settings.save());
+      });
+    } else {
+      await _settings.save();
+    }
   }
 
   Future<void> saveLastUrl(String url) async {
@@ -105,10 +147,15 @@ class TtsController extends ChangeNotifier {
     await _settings.save();
   }
 
-  Future<void> loadAndPlay(List<String> chunks, {int startIndex = 0}) async {
+  Future<void> loadAndPlay(
+    List<String> chunks, {
+    int startIndex = 0,
+    String chapterUrl = '',
+  }) async {
     final session = ++_playbackSession;
     await _resetPlayerAndFiles();
     _chunks = List.unmodifiable(chunks);
+    _currentChapterUrl = chapterUrl;
     if (_chunks.isEmpty) {
       _currentIndex = 0;
       _state = PlaybackState.stopped;
@@ -119,9 +166,11 @@ class TtsController extends ChangeNotifier {
 
     final start = startIndex.clamp(0, _chunks.length - 1);
     _currentIndex = start;
+    _sessionStartIndex = start;
     _nextFetchIndex = start;
     _isFillingBuffer = false;
     _state = PlaybackState.loading;
+    _recordReadProgress(start);
     notifyListeners();
 
     await _startGaplessSession(start, session);
@@ -134,6 +183,7 @@ class TtsController extends ChangeNotifier {
 
   Future<void> pause() async {
     if (_state != PlaybackState.playing) return;
+    _hasStartedPlaying = false;
     _state = PlaybackState.paused;
     await _player.pause();
     await _syncKeepScreenOn();
@@ -155,13 +205,17 @@ class TtsController extends ChangeNotifier {
     }
   }
 
-  Future<void> stop({bool clearQueue = false}) async {
+  Future<void> stop({bool clearQueue = false, bool resetSavedPosition = false}) async {
     _playbackSession++;
     _state = PlaybackState.stopped;
     _currentIndex = 0;
     _nextFetchIndex = 0;
     if (clearQueue) {
       _chunks = const [];
+    }
+    if (resetSavedPosition && _currentChapterUrl.isNotEmpty) {
+      _settings = _settings.copyWith(lastReadUrl: _currentChapterUrl, lastReadIndex: 0);
+      unawaited(_settings.save());
     }
     await _resetPlayerAndFiles();
     await _syncKeepScreenOn();
@@ -209,27 +263,31 @@ class TtsController extends ChangeNotifier {
 
     if (duration == null || duration <= Duration.zero) {
       _sleepEndTime = null;
-      notifyListeners();
+      sleepRemainingNotifier.value = null;
       return;
     }
 
     _sleepEndTime = DateTime.now().add(duration);
+    sleepRemainingNotifier.value = duration;
     _sleepExpiryTimer = Timer(duration, () {
       _sleepEndTime = null;
       _sleepTickTimer?.cancel();
       _sleepTickTimer = null;
       _sleepExpiryTimer = null;
+      sleepRemainingNotifier.value = null;
       unawaited(stop());
     });
     _sleepTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_sleepEndTime == null) {
+      final end = _sleepEndTime;
+      if (end == null) {
         _sleepTickTimer?.cancel();
         _sleepTickTimer = null;
+        sleepRemainingNotifier.value = null;
         return;
       }
-      notifyListeners();
+      final left = end.difference(DateTime.now());
+      sleepRemainingNotifier.value = left.isNegative ? Duration.zero : left;
     });
-    notifyListeners();
   }
 
   void extendSleepTimer(Duration extra) {
@@ -249,6 +307,7 @@ class TtsController extends ChangeNotifier {
       _playlistChunkIndices
         ..clear()
         ..add(startIndex);
+      _sessionStartIndex = startIndex;
       _nextFetchIndex = startIndex + 1;
       _state = PlaybackState.playing;
       await _syncKeepScreenOn();
@@ -275,9 +334,9 @@ class TtsController extends ChangeNotifier {
       while (session == _playbackSession &&
           _state == PlaybackState.playing &&
           _nextFetchIndex < _chunks.length &&
-          (_nextFetchIndex - _currentIndex) <= _aheadWindow) {
+          (_nextFetchIndex - _currentIndex) <= _effectiveAheadWindow) {
         final start = _nextFetchIndex;
-        final maxTarget = (_currentIndex + _aheadWindow + 1).clamp(start, _chunks.length);
+        final maxTarget = (_currentIndex + _effectiveAheadWindow + 1).clamp(start, _chunks.length);
         final end = (start + _batchSize).clamp(start, maxTarget);
         if (end <= start) break;
 
@@ -362,6 +421,7 @@ class TtsController extends ChangeNotifier {
   Future<void> _resetPlayerAndFiles() async {
     _playlistChunkIndices.clear();
     _isFillingBuffer = false;
+    _hasStartedPlaying = false;
     try {
       await _player.stop();
     } catch (_) {}
@@ -385,7 +445,23 @@ class TtsController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _recordReadProgress(int index) {
+    if (_currentChapterUrl.isEmpty) return;
+    _settings = _settings.copyWith(
+      lastReadUrl: _currentChapterUrl,
+      lastReadIndex: index,
+    );
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_settings.save());
+    });
+  }
+
   void _handlePlaybackCompleted() {
+    if (_currentChapterUrl.isNotEmpty) {
+      _settings = _settings.copyWith(lastReadUrl: _currentChapterUrl, lastReadIndex: 0);
+      unawaited(_settings.save());
+    }
     if (_settings.autoNextChapter && onChapterCompleted != null) {
       // Keep Foreground MediaPlaybackService alive across chapter transition when screen is off
       _state = PlaybackState.loading;
@@ -399,7 +475,8 @@ class TtsController extends ChangeNotifier {
   }
 
   Future<void> _syncKeepScreenOn() async {
-    final isActive = _state == PlaybackState.playing || _state == PlaybackState.loading;
+    final isPlayingOrLoading = _state == PlaybackState.playing || _state == PlaybackState.loading;
+    final showNotification = isPlayingOrLoading || (_state == PlaybackState.paused && _chunks.isNotEmpty);
     try {
       await _screenChannel.invokeMethod('setKeepScreenOn', {
         'enable': _state == PlaybackState.playing && _settings.keepScreenOn,
@@ -407,7 +484,8 @@ class TtsController extends ChangeNotifier {
     } catch (_) {}
     try {
       await _screenChannel.invokeMethod('setBackgroundAudio', {
-        'enable': isActive,
+        'enable': showNotification,
+        'isPlaying': isPlayingOrLoading,
         'title': _chunks.isNotEmpty ? _chunks.first.split('\n').first : 'Đang đọc truyện nền',
       });
     } catch (_) {}
@@ -415,8 +493,13 @@ class TtsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_saveDebounce?.isActive == true) {
+      _saveDebounce?.cancel();
+      unawaited(_settings.save());
+    }
     _sleepExpiryTimer?.cancel();
     _sleepTickTimer?.cancel();
+    sleepRemainingNotifier.dispose();
     _stateSub?.cancel();
     _indexSub?.cancel();
     _player.dispose();
@@ -425,6 +508,7 @@ class TtsController extends ChangeNotifier {
       f.delete().catchError((_) => f);
     }
     _sessionFiles.clear();
+    _screenChannel.setMethodCallHandler(null);
     _screenChannel.invokeMethod('setKeepScreenOn', {'enable': false}).catchError((_) {});
     _screenChannel.invokeMethod('setBackgroundAudio', {'enable': false}).catchError((_) {});
     super.dispose();

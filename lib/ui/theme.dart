@@ -1,16 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
 class AppTheme {
-  static const Color bg = Color(0xFF0F1218);
-  static const Color surface = Color(0xFF171C24);
-  static const Color surface2 = Color(0xFF222936);
-  static const Color border = Color(0xFF273040);
-  static const Color ink = Color(0xFFE8ECF2);
-  static const Color inkMuted = Color(0xFF8B97AD);
+  static const Color bg = Color(0xFF0D1117);
+  static const Color surface = Color(0xFF151B23);
+  static const Color surface2 = Color(0xFF1E2633);
+  static const Color border = Color(0xFF263042);
+  static const Color ink = Color(0xFFDFE5EE);
+  static const Color inkSoft = Color(0xFFB4BFD0);
+  static const Color inkMuted = Color(0xFF8390A6);
   static const Color accent = Color(0xFF2DD4BF);
-  static const Color accentInk = Color(0xFF081414);
-  static const Color accentSoft = Color(0x292DD4BF);
-  static const Color accentSoftInk = Color(0xFFF0FDFA);
+  static const Color accentInk = Color(0xFF071615);
+  static const Color accentSoft = Color(0x1E2DD4BF);
+  static const Color accentSoftInk = Color(0xFFF2F7FA);
   static const Color danger = Color(0xFFFF8A80);
 
   static ThemeData darkTheme() {

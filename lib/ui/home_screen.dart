@@ -28,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _urlCtrl = TextEditingController();
   final FocusNode _urlFocusNode = FocusNode();
   final ScrollController _readerScrollCtrl = ScrollController();
+  final Map<int, GlobalKey> _chunkKeys = {};
 
   bool _showReader = false;
   bool _pageLoading = false;
@@ -89,7 +90,9 @@ class _HomeScreenState extends State<HomeScreen> {
             if (_pendingAutoRead) {
               _pendingAutoRead = false;
               await Future<void>.delayed(const Duration(milliseconds: 650));
-              if (mounted) await _extractAndStartReading();
+              if (mounted && _tts.state == PlaybackState.loading) {
+                await _extractAndStartReading();
+              }
             }
           },
           onWebResourceError: (err) {
@@ -109,12 +112,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _initApp() async {
     await _tts.init();
-    final startUrl = _tts.settings.lastUrl.isNotEmpty
+    final rawStart = _tts.settings.lastUrl.isNotEmpty
         ? _tts.settings.lastUrl
         : AppSettings.defaultHomeUrl;
-    _urlCtrl.text = startUrl;
-    _currentUrl = startUrl;
-    await _webController.loadRequest(Uri.parse(startUrl));
+    final parsed = Uri.tryParse(rawStart);
+    final startUri = (parsed != null && (parsed.scheme == 'https' || parsed.scheme == 'http'))
+        ? parsed
+        : Uri.parse(AppSettings.defaultHomeUrl);
+    _urlCtrl.text = startUri.toString();
+    _currentUrl = startUri.toString();
+    await _webController.loadRequest(startUri);
     if (mounted) setState(() {});
   }
 
@@ -127,18 +134,42 @@ class _HomeScreenState extends State<HomeScreen> {
   void _scrollToCurrentChunk({bool force = false}) {
     if (!_showReader || _tts.chunks.isEmpty || !_readerScrollCtrl.hasClients) return;
     if (!force && _tts.currentIndex == _lastScrolledIndex) return;
-    _lastScrolledIndex = _tts.currentIndex;
+    final targetIdx = _tts.currentIndex;
+    _lastScrolledIndex = targetIdx;
+
+    final ctx = _chunkKeys[targetIdx]?.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        alignment: 0.28,
+      );
+      return;
+    }
+
     final maxExtent = _readerScrollCtrl.position.maxScrollExtent;
     if (maxExtent <= 0) return;
-    final ratio = _tts.chunks.length <= 1
-        ? 0.0
-        : _tts.currentIndex / (_tts.chunks.length - 1);
-    final target = (maxExtent * ratio).clamp(0.0, maxExtent);
-    _readerScrollCtrl.animateTo(
-      target,
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-    );
+    final ratio = _tts.chunks.length <= 1 ? 0.0 : targetIdx / (_tts.chunks.length - 1);
+    final approx = (maxExtent * ratio).clamp(0.0, maxExtent);
+    _readerScrollCtrl
+        .animateTo(
+          approx,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        )
+        .then((_) {
+      if (!mounted || !_showReader || _tts.currentIndex != targetIdx) return;
+      final refinedCtx = _chunkKeys[targetIdx]?.currentContext;
+      if (refinedCtx != null && refinedCtx.mounted) {
+        Scrollable.ensureVisible(
+          refinedCtx,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: 0.28,
+        );
+      }
+    });
   }
 
   @override
@@ -161,14 +192,19 @@ class _HomeScreenState extends State<HomeScreen> {
             input.startsWith('https://') ||
             input.contains('.'));
 
-    final targetUrl = looksLikeUrl
+    final candidate = looksLikeUrl
         ? (input.startsWith('http://') || input.startsWith('https://')
             ? input
             : 'https://$input')
         : 'https://www.google.com/search?q=${Uri.encodeComponent(input)}';
+    final parsed = Uri.tryParse(candidate);
+    final targetUri = (parsed != null && (parsed.scheme == 'https' || parsed.scheme == 'http'))
+        ? parsed
+        : Uri.parse('https://www.google.com/search?q=${Uri.encodeComponent(input)}');
 
+    _pendingAutoRead = false;
     setState(() => _showReader = false);
-    _webController.loadRequest(Uri.parse(targetUrl));
+    _webController.loadRequest(targetUri);
   }
 
   Future<void> _extractAndStartReading() async {
@@ -201,8 +237,20 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
+      final baseUrl = _currentUrl.split('#').first;
+      final savedIndex = (_tts.settings.lastReadUrl == baseUrl &&
+              _tts.settings.lastReadIndex > 0 &&
+              _tts.settings.lastReadIndex < chunks.length - 1)
+          ? _tts.settings.lastReadIndex
+          : 0;
+
+      _chunkKeys.clear();
+      _lastScrolledIndex = -1;
       setState(() => _showReader = true);
-      await _tts.loadAndPlay(chunks);
+      if (savedIndex > 0) {
+        _showToast('Tiếp tục từ đoạn ${savedIndex + 1}/${chunks.length}');
+      }
+      await _tts.loadAndPlay(chunks, startIndex: savedIndex, chapterUrl: baseUrl);
     } catch (e) {
       await _tts.stop();
       _showToast('Lỗi đọc trang: $e');
@@ -228,13 +276,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final action = decoded['action']?.toString();
       if (action == 'navigate' && decoded['url'] != null) {
+        final nextUri = Uri.tryParse(decoded['url'].toString());
+        if (nextUri == null || (nextUri.scheme != 'https' && nextUri.scheme != 'http')) {
+          await _tts.stop();
+          return;
+        }
         _pendingAutoRead = true;
         _tts.setLoading();
-        await _webController.loadRequest(Uri.parse(decoded['url'].toString()));
+        await _webController.loadRequest(nextUri);
       } else if (action == 'click') {
         _tts.setLoading();
         await Future<void>.delayed(const Duration(milliseconds: 1500));
-        if (mounted) await _extractAndStartReading();
+        if (mounted && _tts.state == PlaybackState.loading) {
+          await _extractAndStartReading();
+        }
       } else {
         await _tts.stop();
       }
@@ -255,11 +310,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _showToast(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
       SnackBar(
-        content: Text(msg),
+        content: Text(msg, style: const TextStyle(color: AppTheme.ink, fontSize: 13.5)),
         backgroundColor: AppTheme.surface2,
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: AppTheme.border),
+        ),
       ),
     );
   }
@@ -471,14 +534,17 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBrowserBar() {
+    const compactBtn = BoxConstraints.tightFor(width: 36, height: 36);
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 8, 6, 6),
       child: Row(
         children: [
           IconButton(
             tooltip: 'Quay lại',
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 17),
+            color: AppTheme.inkMuted,
+            padding: EdgeInsets.zero,
+            constraints: compactBtn,
             onPressed: () async {
               if (_showReader) {
                 setState(() => _showReader = false);
@@ -487,20 +553,21 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             },
           ),
+          const SizedBox(width: 2),
           Expanded(
             child: SizedBox(
-              height: 40,
+              height: 38,
               child: TextField(
                 controller: _urlCtrl,
                 focusNode: _urlFocusNode,
-                style: const TextStyle(fontSize: 13.5, color: AppTheme.ink),
+                style: const TextStyle(fontSize: 13, color: AppTheme.ink),
                 textInputAction: TextInputAction.go,
                 onTapOutside: (_) => _urlFocusNode.unfocus(),
                 onSubmitted: _navigateToInput,
                 decoration: InputDecoration(
-                  hintText: 'Nhập link web hoặc tìm truyện...',
-                  hintStyle: const TextStyle(color: AppTheme.inkMuted),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
+                  hintText: 'Nhập link hoặc tìm truyện...',
+                  hintStyle: const TextStyle(color: AppTheme.inkMuted, fontSize: 13),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 0),
                   filled: true,
                   fillColor: AppTheme.surface,
                   border: OutlineInputBorder(
@@ -511,28 +578,37 @@ class _HomeScreenState extends State<HomeScreen> {
                     borderRadius: BorderRadius.circular(999),
                     borderSide: const BorderSide(color: AppTheme.border),
                   ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: const BorderSide(color: AppTheme.accent, width: 1.2),
+                  ),
+                  suffixIconConstraints: const BoxConstraints.tightFor(width: 34, height: 34),
                   suffixIcon: IconButton(
-                    icon: const Icon(Icons.refresh_rounded, size: 18, color: AppTheme.inkMuted),
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.refresh_rounded, size: 17, color: AppTheme.inkMuted),
                     onPressed: () => _webController.reload(),
                   ),
                 ),
               ),
             ),
           ),
+          const SizedBox(width: 4),
           IconButton(
             tooltip: 'Dấu trang',
-            icon: const Icon(Icons.bookmarks_rounded, size: 20, color: AppTheme.inkMuted),
-            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.bookmarks_rounded, size: 19, color: AppTheme.inkMuted),
+            padding: EdgeInsets.zero,
+            constraints: compactBtn,
             onPressed: _openBookmarks,
           ),
           IconButton(
             tooltip: _showReader ? 'Xem trang web' : 'Khung đọc Audio',
             icon: Icon(
               _showReader ? Icons.language_rounded : Icons.menu_book_rounded,
-              size: 21,
+              size: 20,
               color: _showReader ? AppTheme.accent : AppTheme.inkMuted,
             ),
-            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: compactBtn,
             onPressed: () {
               _urlFocusNode.unfocus();
               setState(() => _showReader = !_showReader);
@@ -543,27 +619,46 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             },
           ),
-          IconButton(
-            tooltip: _tts.sleepRemaining != null
-                ? 'Hẹn giờ: ${formatSleepCountdown(_tts.sleepRemaining!)}'
-                : 'Hẹn giờ tắt đọc',
-            icon: Icon(
-              _tts.isSleepTimerActive
-                  ? Icons.bedtime_rounded
-                  : Icons.bedtime_outlined,
-              size: 20,
-              color: _tts.isSleepTimerActive ? AppTheme.accent : AppTheme.inkMuted,
-            ),
-            visualDensity: VisualDensity.compact,
-            onPressed: () {
-              _urlFocusNode.unfocus();
-              showSleepTimerSheet(context, _tts);
+          ValueListenableBuilder<Duration?>(
+            valueListenable: _tts.sleepRemainingNotifier,
+            builder: (context, remaining, _) {
+              final active = remaining != null;
+              return IconButton(
+                tooltip: active
+                    ? 'Hẹn giờ: ${formatSleepCountdown(remaining)}'
+                    : 'Hẹn giờ tắt đọc',
+                padding: EdgeInsets.zero,
+                constraints: compactBtn,
+                icon: active
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.bedtime_rounded, size: 16, color: AppTheme.accent),
+                          Text(
+                            '${(remaining.inSeconds / 60).ceil()}p',
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              height: 1.0,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.accent,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      )
+                    : const Icon(Icons.bedtime_outlined, size: 19, color: AppTheme.inkMuted),
+                onPressed: () {
+                  _urlFocusNode.unfocus();
+                  showSleepTimerSheet(context, _tts);
+                },
+              );
             },
           ),
           IconButton(
             tooltip: 'Cài đặt',
-            icon: const Icon(Icons.tune_rounded, size: 21, color: AppTheme.inkMuted),
-            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.tune_rounded, size: 20, color: AppTheme.inkMuted),
+            padding: EdgeInsets.zero,
+            constraints: compactBtn,
             onPressed: _openSettings,
           ),
         ],
@@ -600,40 +695,97 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: AppTheme.border),
       ),
-      child: ListView.builder(
-        controller: _readerScrollCtrl,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-        itemCount: chunks.length,
-        itemBuilder: (context, index) {
-          final isActive = index == _tts.currentIndex;
-          return GestureDetector(
-            onTap: () => _tts.seekTo(index),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: isActive ? AppTheme.accentSoft : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                chunks[index],
-                style: TextStyle(
-                  fontFamily: 'serif',
-                  fontSize: _tts.settings.readerFontSize,
-                  height: 1.65,
-                  color: isActive ? AppTheme.accentSoftInk : AppTheme.ink,
-                ),
-              ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
             ),
-          );
-        },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Đoạn ${_tts.currentIndex + 1} / ${chunks.length}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.inkMuted,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => _scrollToCurrentChunk(force: true),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.my_location_rounded, size: 14, color: AppTheme.accent),
+                      SizedBox(width: 4),
+                      Text(
+                        'Về câu đang đọc',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              controller: _readerScrollCtrl,
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+              itemCount: chunks.length,
+              itemBuilder: (context, index) {
+                final isActive = index == _tts.currentIndex;
+                final itemKey = _chunkKeys.putIfAbsent(index, GlobalKey.new);
+                return GestureDetector(
+                  key: itemKey,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _tts.seekTo(index);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    decoration: BoxDecoration(
+                      color: isActive ? AppTheme.accentSoft : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border(
+                        left: BorderSide(
+                          color: isActive ? AppTheme.accent : Colors.transparent,
+                          width: 3,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      chunks[index],
+                      style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: _tts.settings.readerFontSize,
+                        height: 1.7,
+                        color: isActive ? AppTheme.accentSoftInk : AppTheme.inkSoft,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -789,7 +941,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             onPressed: canStop
                                 ? () {
                                     HapticFeedback.selectionClick();
-                                    _tts.stop();
+                                    _pendingAutoRead = false;
+                                    _tts.stop(resetSavedPosition: true);
                                   }
                                 : null,
                           ),

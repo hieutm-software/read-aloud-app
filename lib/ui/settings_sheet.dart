@@ -20,10 +20,9 @@ void showSleepTimerSheet(BuildContext context, TtsController controller) {
     context: context,
     backgroundColor: Colors.transparent,
     builder: (ctx) {
-      return AnimatedBuilder(
-        animation: controller,
-        builder: (ctx, _) {
-          final remaining = controller.sleepRemaining;
+      return ValueListenableBuilder<Duration?>(
+        valueListenable: controller.sleepRemainingNotifier,
+        builder: (ctx, remaining, _) {
           return Material(
             color: AppTheme.surface,
             shape: const RoundedRectangleBorder(
@@ -206,6 +205,7 @@ class SettingsSheet extends StatelessWidget {
                     divisions: 48,
                     onChanged: (v) => controller.updateSettings(
                       s.copyWith(speechRate: double.parse(v.toStringAsFixed(2))),
+                      debounceSave: true,
                     ),
                   ),
                   _buildSlider(
@@ -217,6 +217,7 @@ class SettingsSheet extends StatelessWidget {
                     divisions: 12,
                     onChanged: (v) => controller.updateSettings(
                       s.copyWith(readerFontSize: v),
+                      debounceSave: true,
                     ),
                   ),
 
@@ -266,30 +267,31 @@ class SettingsSheet extends StatelessWidget {
                       s.copyWith(keepScreenOn: v),
                     ),
                   ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      controller.isSleepTimerActive
-                          ? Icons.bedtime_rounded
-                          : Icons.bedtime_outlined,
-                      color: controller.isSleepTimerActive
-                          ? AppTheme.accent
-                          : AppTheme.inkMuted,
-                    ),
-                    title: const Text('Hẹn giờ tắt đọc', style: TextStyle(fontSize: 14.5)),
-                    subtitle: Text(
-                      controller.sleepRemaining != null
-                          ? 'Tự dừng sau ${formatSleepCountdown(controller.sleepRemaining!)}'
-                          : 'Đang tắt',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: controller.isSleepTimerActive
-                            ? AppTheme.accent
-                            : AppTheme.inkMuted,
-                      ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.inkMuted),
-                    onTap: () => showSleepTimerSheet(context, controller),
+                  ValueListenableBuilder<Duration?>(
+                    valueListenable: controller.sleepRemainingNotifier,
+                    builder: (context, remaining, _) {
+                      final active = remaining != null;
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          active ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+                          color: active ? AppTheme.accent : AppTheme.inkMuted,
+                        ),
+                        title: const Text('Hẹn giờ tắt đọc', style: TextStyle(fontSize: 14.5)),
+                        subtitle: Text(
+                          active
+                              ? 'Tự dừng sau ${formatSleepCountdown(remaining)}'
+                              : 'Đang tắt',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: active ? AppTheme.accent : AppTheme.inkMuted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.inkMuted),
+                        onTap: () => showSleepTimerSheet(context, controller),
+                      );
+                    },
                   ),
                 ],
               ),
