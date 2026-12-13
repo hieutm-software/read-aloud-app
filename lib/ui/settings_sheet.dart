@@ -3,43 +3,22 @@ import 'package:material_ui/material_ui.dart';
 import '../core/tts_controller.dart';
 import 'theme.dart';
 
-class SettingsSheet extends StatefulWidget {
+class SettingsSheet extends StatelessWidget {
   final TtsController controller;
 
   const SettingsSheet({super.key, required this.controller});
 
   @override
-  State<SettingsSheet> createState() => _SettingsSheetState();
-}
-
-class _SettingsSheetState extends State<SettingsSheet> {
-  late final TextEditingController _selectorCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectorCtrl = TextEditingController(
-      text: widget.controller.settings.nextChapterSelector,
-    );
-  }
-
-  @override
-  void dispose() {
-    _selectorCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: widget.controller,
+      animation: controller,
       builder: (context, _) {
-        final s = widget.controller.settings;
+        final s = controller.settings;
 
         return DraggableScrollableSheet(
-          initialChildSize: 0.72,
+          initialChildSize: 0.65,
           minChildSize: 0.45,
-          maxChildSize: 0.9,
+          maxChildSize: 0.85,
           expand: false,
           builder: (context, scrollController) {
             return Material(
@@ -84,13 +63,13 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   const SizedBox(height: 12),
 
                   _buildSlider(
-                    label: 'Tốc độ đọc (Google Tiếng Việt)',
+                    label: 'Tốc độ đọc',
                     valueText: '${s.speechRate.toStringAsFixed(2)}×',
                     value: s.speechRate,
                     min: 0.6,
                     max: 3.0,
                     divisions: 48,
-                    onChanged: (v) => widget.controller.updateSettings(
+                    onChanged: (v) => controller.updateSettings(
                       s.copyWith(speechRate: double.parse(v.toStringAsFixed(2))),
                     ),
                   ),
@@ -101,7 +80,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     min: 14,
                     max: 26,
                     divisions: 12,
-                    onChanged: (v) => widget.controller.updateSettings(
+                    onChanged: (v) => controller.updateSettings(
                       s.copyWith(readerFontSize: v),
                     ),
                   ),
@@ -116,7 +95,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
                     ),
                     value: s.cleanStorySymbols,
-                    onChanged: (v) => widget.controller.updateSettings(
+                    onChanged: (v) => controller.updateSettings(
                       s.copyWith(cleanStorySymbols: v),
                     ),
                   ),
@@ -128,7 +107,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
                     ),
                     value: s.startFromChapter,
-                    onChanged: (v) => widget.controller.updateSettings(
+                    onChanged: (v) => controller.updateSettings(
                       s.copyWith(startFromChapter: v),
                     ),
                   ),
@@ -140,30 +119,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       style: TextStyle(fontSize: 12.5, color: AppTheme.inkMuted),
                     ),
                     value: s.autoNextChapter,
-                    onChanged: (v) => widget.controller.updateSettings(
+                    onChanged: (v) => controller.updateSettings(
                       s.copyWith(autoNextChapter: v),
                     ),
                   ),
-                  if (s.autoNextChapter) ...[
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _selectorCtrl,
-                      style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
-                      decoration: const InputDecoration(
-                        labelText: 'CSS selector nút Chương tiếp (tùy chọn)',
-                        hintText: 'vd: #next_chap, a.btn-next (để trống = tự nhận diện)',
-                      ),
-                      onChanged: (val) => widget.controller.updateSettings(
-                        s.copyWith(nextChapterSelector: val.trim()),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Giữ màn hình sáng khi đang đọc', style: TextStyle(fontSize: 14.5)),
                     value: s.keepScreenOn,
-                    onChanged: (v) => widget.controller.updateSettings(
+                    onChanged: (v) => controller.updateSettings(
                       s.copyWith(keepScreenOn: v),
                     ),
                   ),

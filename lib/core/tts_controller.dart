@@ -10,15 +10,19 @@ import 'google_translate_tts.dart';
 
 enum PlaybackState { stopped, playing, paused, loading }
 
-/// Double-buffered GoogleTranslate TTS controller for gapless novel playback.
-/// While slot A plays chunk N, slot B downloads and prepares chunk N+1 in advance.
+/// Native gapless ExoPlayer playlist backed by parallel chapter preloading.
+/// Plays chunk 0 immediately while synthesizing all remaining chunks of the
+/// chapter in parallel batches (3 concurrent) and appending them directly
+/// into ExoPlayer's playlist for 0ms transitions between segments.
 class TtsController extends ChangeNotifier {
   static const _screenChannel = MethodChannel('com.hieutm.vocabook/screen');
 
   final GoogleTranslateTts _googleTts = GoogleTranslateTts();
-  final List<AudioPlayer> _players = [AudioPlayer(), AudioPlayer()];
-  final List<StreamSubscription<PlayerState>> _subs = [];
-  final List<File?> _slotFiles = [null, null];
+  final AudioPlayer _player = AudioPlayer();
+  final List<File> _sessionFiles = [];
+
+  StreamSubscription<PlayerState>? _stateSub;
+  StreamSubscription<int?>? _indexSub;
 
   AppSettings _settings = const AppSettings();
   AppSettings get settings => _settings;
@@ -35,13 +39,10 @@ class TtsController extends ChangeNotifier {
   VoidCallback? onChapterCompleted;
   void Function(String message)? onPlaybackError;
 
-  int _activeSlot = 0;
-  int _preparedIndex = -1;
-  int _preparingIndex = -1;
-  Future<void>? _preparingFuture;
+  int _playlistStartOffset = 0;
+  int _loadedCount = 0;
   int _playbackSession = 0;
   bool _initialized = false;
-  bool _isSwitching = false;
 
   double get progress =>
       _chunks.isEmpty ? 0.0 : ((_currentIndex + 1) / _chunks.length).clamp(0.0, 1.0);
@@ -53,29 +54,35 @@ class TtsController extends ChangeNotifier {
     _initialized = true;
     _settings = await AppSettings.load();
 
-    for (var slot = 0; slot < 2; slot++) {
-      final s = slot;
-      _subs.add(
-        _players[s].playerStateStream.listen((ps) {
-          if (s == _activeSlot &&
-              ps.processingState == ProcessingState.completed &&
-              _state == PlaybackState.playing &&
-              !_isSwitching) {
-            _advanceAfterChunk();
-          }
-        }),
-      );
-    }
+    _indexSub = _player.currentIndexStream.listen((idx) {
+      if (idx == null || _chunks.isEmpty) return;
+      final globalIdx = _playlistStartOffset + idx;
+      if (globalIdx != _currentIndex && globalIdx >= 0 && globalIdx < _chunks.length) {
+        _currentIndex = globalIdx;
+        notifyListeners();
+      }
+    });
+
+    _stateSub = _player.playerStateStream.listen((ps) {
+      if (ps.processingState == ProcessingState.completed &&
+          _state == PlaybackState.playing) {
+        // Only treat as chapter finished if all remaining chunks have been appended
+        if (_playlistStartOffset + _loadedCount >= _chunks.length) {
+          _state = PlaybackState.stopped;
+          _syncKeepScreenOn();
+          notifyListeners();
+          onChapterCompleted?.call();
+        }
+      }
+    });
+
     notifyListeners();
   }
 
   Future<void> updateSettings(AppSettings updated) async {
     _settings = updated;
     await _settings.save();
-    final speed = _effectiveSpeed;
-    for (final p in _players) {
-      p.setSpeed(speed).catchError((_) {});
-    }
+    _player.setSpeed(_effectiveSpeed).catchError((_) {});
     await _syncKeepScreenOn();
     notifyListeners();
   }
@@ -88,7 +95,7 @@ class TtsController extends ChangeNotifier {
 
   Future<void> loadAndPlay(List<String> chunks, {int startIndex = 0}) async {
     final session = ++_playbackSession;
-    await _stopBoth();
+    await _resetPlayerAndFiles();
     _chunks = List.unmodifiable(chunks);
     if (_chunks.isEmpty) {
       _currentIndex = 0;
@@ -97,11 +104,15 @@ class TtsController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    _currentIndex = startIndex.clamp(0, _chunks.length - 1);
-    _state = PlaybackState.playing;
-    await _syncKeepScreenOn();
+
+    final start = startIndex.clamp(0, _chunks.length - 1);
+    _currentIndex = start;
+    _playlistStartOffset = start;
+    _loadedCount = 0;
+    _state = PlaybackState.loading;
     notifyListeners();
-    await _playChunkFresh(_currentIndex, session);
+
+    await _startGaplessSession(start, session);
   }
 
   void setLoading() {
@@ -112,7 +123,7 @@ class TtsController extends ChangeNotifier {
   Future<void> pause() async {
     if (_state != PlaybackState.playing) return;
     _state = PlaybackState.paused;
-    await _players[_activeSlot].pause();
+    await _player.pause();
     await _syncKeepScreenOn();
     notifyListeners();
   }
@@ -122,30 +133,47 @@ class TtsController extends ChangeNotifier {
     _state = PlaybackState.playing;
     await _syncKeepScreenOn();
     notifyListeners();
-    final active = _players[_activeSlot];
-    if (active.processingState == ProcessingState.ready) {
-      await active.play();
+    if (_loadedCount > 0 && _player.processingState != ProcessingState.idle) {
+      await _player.play();
     } else {
       final session = ++_playbackSession;
-      await _playChunkFresh(_currentIndex, session);
+      await _startGaplessSession(_currentIndex, session);
     }
   }
 
   Future<void> stop() async {
     _playbackSession++;
     _state = PlaybackState.stopped;
-    await _stopBoth();
+    await _resetPlayerAndFiles();
     await _syncKeepScreenOn();
     notifyListeners();
   }
 
   Future<void> seekTo(int index) async {
     if (_chunks.isEmpty) return;
-    _currentIndex = index.clamp(0, _chunks.length - 1);
+    final target = index.clamp(0, _chunks.length - 1);
+    final localIdx = target - _playlistStartOffset;
+
+    if (localIdx >= 0 && localIdx < _loadedCount && _state != PlaybackState.stopped) {
+      // Already preloaded in ExoPlayer's native playlist -> instant seek!
+      _currentIndex = target;
+      notifyListeners();
+      await _player.seek(Duration.zero, index: localIdx);
+      if (_state == PlaybackState.playing) {
+        unawaited(_player.play());
+      }
+      return;
+    }
+
+    _currentIndex = target;
     if (_state == PlaybackState.playing) {
       final session = ++_playbackSession;
-      await _stopBoth();
-      await _playChunkFresh(_currentIndex, session);
+      await _resetPlayerAndFiles();
+      _playlistStartOffset = target;
+      _loadedCount = 0;
+      _state = PlaybackState.loading;
+      notifyListeners();
+      await _startGaplessSession(target, session);
     } else {
       notifyListeners();
     }
@@ -154,161 +182,119 @@ class TtsController extends ChangeNotifier {
   Future<void> forward() => seekTo(_currentIndex + 1);
   Future<void> rewind() => seekTo(_currentIndex - 1);
 
-  Future<void> _stopBoth() async {
-    _isSwitching = true;
-    _preparedIndex = -1;
-    _preparingIndex = -1;
-    _preparingFuture = null;
+  Future<void> _startGaplessSession(int startIndex, int session) async {
     try {
-      await Future.wait([
-        _players[0].stop(),
-        _players[1].stop(),
-      ]);
-    } catch (_) {} finally {
-      _isSwitching = false;
-    }
-  }
+      // Synthesize the first chunk immediately so playback starts fast (~300ms)
+      final firstFile = await _synthesizeChunkToFile(startIndex, session);
+      if (session != _playbackSession) return;
 
-  Future<void> _playChunkFresh(int index, int session) async {
-    if (index < 0 || index >= _chunks.length) return;
-    _isSwitching = true;
-    try {
-      final file = await _synthesizeToTempFile(_chunks[index], session, index);
-      if (session != _playbackSession || _state != PlaybackState.playing) {
-        _safeDelete(file);
-        return;
-      }
-      _replaceSlotFile(_activeSlot, file);
-      await _loadClippedFile(_players[_activeSlot], file.path);
-      await _players[_activeSlot].setSpeed(_effectiveSpeed);
-      if (session != _playbackSession || _state != PlaybackState.playing) return;
+      await _player.setAudioSources([AudioSource.file(firstFile.path)], initialIndex: 0);
+      await _player.setSpeed(_effectiveSpeed);
+      if (session != _playbackSession) return;
 
-      _isSwitching = false;
+      _loadedCount = 1;
+      _state = PlaybackState.playing;
+      await _syncKeepScreenOn();
       notifyListeners();
-      unawaited(_players[_activeSlot].play());
+      unawaited(_player.play());
 
-      // Immediately prepare the next chunk on the standby player + prefetch N+2 & N+3
-      _scheduleStandbyPrepare(index + 1, session);
-      _prefetchAhead(index + 2);
+      // Preload the entire rest of the chapter in parallel batches (3 concurrent)
+      // and append seamlessly into ExoPlayer's native playlist.
+      unawaited(_preloadRemainingChapter(startIndex + 1, session));
     } catch (e) {
-      debugPrint('GoogleTranslate TTS error: $e');
-      if (session == _playbackSession && _state == PlaybackState.playing) {
-        _isSwitching = false;
+      debugPrint('GoogleTranslate TTS start error: $e');
+      if (session == _playbackSession) {
         _state = PlaybackState.stopped;
         await _syncKeepScreenOn();
         notifyListeners();
         onPlaybackError?.call('Không tải được giọng Google Dịch. Kiểm tra kết nối mạng.');
       }
-    } finally {
-      if (session == _playbackSession) _isSwitching = false;
     }
   }
 
-  void _scheduleStandbyPrepare(int nextIndex, int session) {
-    if (nextIndex >= _chunks.length) return;
-    final standbySlot = 1 - _activeSlot;
-    _preparedIndex = -1;
-    _preparingIndex = nextIndex;
-    _preparingFuture = () async {
-      try {
-        final file = await _synthesizeToTempFile(_chunks[nextIndex], session, nextIndex);
-        if (session != _playbackSession) {
-          _safeDelete(file);
-          return;
-        }
-        _replaceSlotFile(standbySlot, file);
-        await _loadClippedFile(_players[standbySlot], file.path);
-        await _players[standbySlot].setSpeed(_effectiveSpeed);
-        if (session == _playbackSession) {
-          _preparedIndex = nextIndex;
-        }
-      } catch (e) {
-        debugPrint('Standby prepare failed for chunk $nextIndex: $e');
-      } finally {
-        if (_preparingIndex == nextIndex) _preparingIndex = -1;
-      }
-    }();
-  }
+  Future<void> _preloadRemainingChapter(int fromIndex, int session) async {
+    const batchSize = 3;
+    var cursor = fromIndex;
 
-  Future<void> _advanceAfterChunk() async {
-    final session = _playbackSession;
-    if (_currentIndex + 1 >= _chunks.length) {
+    while (cursor < _chunks.length && session == _playbackSession) {
+      final end = (cursor + batchSize).clamp(cursor, _chunks.length);
+      final futures = <Future<File?>>[];
+      for (var i = cursor; i < end; i++) {
+        futures.add(
+          _synthesizeChunkToFile(i, session).then<File?>((f) => f).catchError((Object e) {
+            debugPrint('Chunk $i failed: $e');
+            return null;
+          }),
+        );
+      }
+
+      final files = await Future.wait(futures);
+      if (session != _playbackSession) return;
+
+      final sources = <AudioSource>[];
+      for (final file in files) {
+        if (file != null) {
+          sources.add(AudioSource.file(file.path));
+        }
+      }
+
+      if (sources.isNotEmpty) {
+        final wasCompletedWaiting =
+            _state == PlaybackState.playing &&
+            _player.processingState == ProcessingState.completed;
+        final resumeIdx = _loadedCount;
+
+        await _player.addAudioSources(sources);
+        if (session != _playbackSession) return;
+        _loadedCount += sources.length;
+
+        // If playback briefly caught up to download on slow 4G, resume seamlessly
+        if (wasCompletedWaiting) {
+          await _player.seek(Duration.zero, index: resumeIdx);
+          unawaited(_player.play());
+        }
+      } else {
+        // Count skipped failed chunks so chapter completion can still trigger
+        _loadedCount += (end - cursor);
+      }
+
+      cursor = end;
+    }
+
+    // If playback already finished before the final batch completed, trigger completion
+    if (session == _playbackSession &&
+        _state == PlaybackState.playing &&
+        _player.processingState == ProcessingState.completed &&
+        _playlistStartOffset + _loadedCount >= _chunks.length) {
       _state = PlaybackState.stopped;
       await _syncKeepScreenOn();
       notifyListeners();
       onChapterCompleted?.call();
-      return;
-    }
-
-    _isSwitching = true;
-    final nextIndex = _currentIndex + 1;
-    _currentIndex = nextIndex;
-
-    try {
-      // Wait briefly if standby player is still finishing its prepare for nextIndex
-      if (_preparedIndex != nextIndex && _preparingIndex == nextIndex && _preparingFuture != null) {
-        await _preparingFuture;
-      }
-      if (session != _playbackSession || _state != PlaybackState.playing) return;
-
-      if (_preparedIndex == nextIndex) {
-        // Instant gapless swap to the already-prepared standby player!
-        final oldSlot = _activeSlot;
-        _activeSlot = 1 - _activeSlot;
-        _preparedIndex = -1;
-        _isSwitching = false;
-        notifyListeners();
-        unawaited(_players[_activeSlot].play());
-        unawaited(_players[oldSlot].stop());
-
-        _scheduleStandbyPrepare(nextIndex + 1, session);
-        _prefetchAhead(nextIndex + 2);
-      } else {
-        await _playChunkFresh(nextIndex, session);
-      }
-    } finally {
-      if (session == _playbackSession) _isSwitching = false;
     }
   }
 
-  Future<void> _loadClippedFile(AudioPlayer player, String path) async {
-    final duration = await player.setFilePath(path);
-    // Trim small baked-in leading/trailing silence from Google Translate MP3s for tighter flow
-    if (duration != null && duration > const Duration(milliseconds: 650)) {
-      await player.setAudioSource(
-        ClippingAudioSource(
-          child: AudioSource.file(path),
-          start: const Duration(milliseconds: 35),
-          end: duration - const Duration(milliseconds: 90),
-        ),
-      );
-    }
-  }
-
-  void _prefetchAhead(int startIndex) {
-    for (var i = startIndex; i < startIndex + 2 && i < _chunks.length; i++) {
-      _googleTts.prefetch(_chunks[i], lang: 'vi');
-    }
-  }
-
-  Future<File> _synthesizeToTempFile(String text, int session, int index) async {
-    final bytes = await _googleTts.synthesize(text, lang: 'vi');
+  Future<File> _synthesizeChunkToFile(int index, int session) async {
+    final bytes = await _googleTts.synthesize(_chunks[index], lang: 'vi');
     final file = File('${Directory.systemTemp.path}/vb_${session}_$index.mp3');
     await file.writeAsBytes(bytes, flush: false);
+    if (session == _playbackSession) {
+      _sessionFiles.add(file);
+    } else {
+      file.delete().catchError((_) => file);
+    }
     return file;
   }
 
-  void _replaceSlotFile(int slot, File newFile) {
-    final old = _slotFiles[slot];
-    _slotFiles[slot] = newFile;
-    if (old != null && old.path != newFile.path) {
-      _safeDelete(old);
+  Future<void> _resetPlayerAndFiles() async {
+    _loadedCount = 0;
+    try {
+      await _player.stop();
+    } catch (_) {}
+    final oldFiles = List<File>.from(_sessionFiles);
+    _sessionFiles.clear();
+    for (final f in oldFiles) {
+      f.delete().catchError((_) => f);
     }
-  }
-
-  void _safeDelete(File? file) {
-    if (file == null) return;
-    file.delete().catchError((_) => file);
   }
 
   Future<void> _syncKeepScreenOn() async {
@@ -321,16 +307,14 @@ class TtsController extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final sub in _subs) {
-      sub.cancel();
-    }
-    for (final p in _players) {
-      p.dispose();
-    }
-    for (final f in _slotFiles) {
-      _safeDelete(f);
-    }
+    _stateSub?.cancel();
+    _indexSub?.cancel();
+    _player.dispose();
     _googleTts.dispose();
+    for (final f in _sessionFiles) {
+      f.delete().catchError((_) => f);
+    }
+    _sessionFiles.clear();
     _screenChannel.invokeMethod('setKeepScreenOn', {'enable': false}).catchError((_) {});
     super.dispose();
   }

@@ -211,9 +211,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _goToNextChapter({required bool autoRead}) async {
     try {
-      final js = PageExtractorJs.buildFindNextChapterJs(
-        _tts.settings.nextChapterSelector,
-      );
+      final js = PageExtractorJs.buildFindNextChapterJs('');
       final rawResult = await _webController.runJavaScriptReturningResult(js);
       final decoded = _decodeJsJson(rawResult);
       if (decoded is! Map) {

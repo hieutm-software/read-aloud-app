@@ -27,18 +27,16 @@ class AppSettings {
   final bool cleanStorySymbols;
   final bool startFromChapter;
   final bool autoNextChapter;
-  final String nextChapterSelector;
   final bool keepScreenOn;
   final double readerFontSize;
   final String lastUrl;
   final List<BookmarkItem> bookmarks;
 
   const AppSettings({
-    this.speechRate = 1.0,
+    this.speechRate = 2.0,
     this.cleanStorySymbols = true,
     this.startFromChapter = true,
     this.autoNextChapter = true,
-    this.nextChapterSelector = '',
     this.keepScreenOn = true,
     this.readerFontSize = 18.0,
     this.lastUrl = defaultHomeUrl,
@@ -50,7 +48,6 @@ class AppSettings {
     bool? cleanStorySymbols,
     bool? startFromChapter,
     bool? autoNextChapter,
-    String? nextChapterSelector,
     bool? keepScreenOn,
     double? readerFontSize,
     String? lastUrl,
@@ -61,7 +58,6 @@ class AppSettings {
       cleanStorySymbols: cleanStorySymbols ?? this.cleanStorySymbols,
       startFromChapter: startFromChapter ?? this.startFromChapter,
       autoNextChapter: autoNextChapter ?? this.autoNextChapter,
-      nextChapterSelector: nextChapterSelector ?? this.nextChapterSelector,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
       readerFontSize: readerFontSize ?? this.readerFontSize,
       lastUrl: lastUrl ?? this.lastUrl,
@@ -87,11 +83,10 @@ class AppSettings {
     }
 
     return AppSettings(
-      speechRate: prefs.getDouble('speechRate') ?? 1.0,
+      speechRate: prefs.getDouble('speechRate') ?? 2.0,
       cleanStorySymbols: prefs.getBool('cleanStorySymbols') ?? true,
       startFromChapter: prefs.getBool('startFromChapter') ?? true,
       autoNextChapter: prefs.getBool('autoNextChapter') ?? true,
-      nextChapterSelector: prefs.getString('nextChapterSelector') ?? '',
       keepScreenOn: prefs.getBool('keepScreenOn') ?? true,
       readerFontSize: prefs.getDouble('readerFontSize') ?? 18.0,
       lastUrl: prefs.getString('lastUrl') ?? defaultHomeUrl,
@@ -105,7 +100,6 @@ class AppSettings {
     await prefs.setBool('cleanStorySymbols', cleanStorySymbols);
     await prefs.setBool('startFromChapter', startFromChapter);
     await prefs.setBool('autoNextChapter', autoNextChapter);
-    await prefs.setString('nextChapterSelector', nextChapterSelector);
     await prefs.setBool('keepScreenOn', keepScreenOn);
     await prefs.setDouble('readerFontSize', readerFontSize);
     await prefs.setString('lastUrl', lastUrl);
