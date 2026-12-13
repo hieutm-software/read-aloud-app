@@ -1,7 +1,142 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/tts_controller.dart';
 import 'theme.dart';
+
+String formatSleepCountdown(Duration d) {
+  final totalSec = d.inSeconds.clamp(0, 86400);
+  final hours = totalSec ~/ 3600;
+  final mins = (totalSec % 3600) ~/ 60;
+  final secs = totalSec % 60;
+  final mm = mins.toString().padLeft(2, '0');
+  final ss = secs.toString().padLeft(2, '0');
+  return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
+}
+
+void showSleepTimerSheet(BuildContext context, TtsController controller) {
+  const presets = [15, 30, 45, 60, 90];
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) {
+      return AnimatedBuilder(
+        animation: controller,
+        builder: (ctx, _) {
+          final remaining = controller.sleepRemaining;
+          return Material(
+            color: AppTheme.surface,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              side: BorderSide(color: AppTheme.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: AppTheme.border,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.bedtime_rounded, color: AppTheme.accent, size: 22),
+                            SizedBox(width: 8),
+                            Text(
+                              'Hẹn giờ tắt đọc',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (remaining != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.accentSoft,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              formatSleepCountdown(remaining),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.accent,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Tắt'),
+                          selected: remaining == null,
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            controller.setSleepTimer(null);
+                            Navigator.of(ctx).pop();
+                          },
+                        ),
+                        for (final mins in presets)
+                          ActionChip(
+                            label: Text('$mins phút'),
+                            backgroundColor: AppTheme.surface2,
+                            side: const BorderSide(color: AppTheme.border),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              controller.setSleepTimer(Duration(minutes: mins));
+                              Navigator.of(ctx).pop();
+                            },
+                          ),
+                        if (remaining != null)
+                          ActionChip(
+                            label: const Text('+10 phút'),
+                            backgroundColor: AppTheme.accentSoft,
+                            side: const BorderSide(color: AppTheme.accent),
+                            labelStyle: const TextStyle(
+                              color: AppTheme.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              controller.extendSleepTimer(const Duration(minutes: 10));
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
 
 class SettingsSheet extends StatelessWidget {
   final TtsController controller;
@@ -130,6 +265,31 @@ class SettingsSheet extends StatelessWidget {
                     onChanged: (v) => controller.updateSettings(
                       s.copyWith(keepScreenOn: v),
                     ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      controller.isSleepTimerActive
+                          ? Icons.bedtime_rounded
+                          : Icons.bedtime_outlined,
+                      color: controller.isSleepTimerActive
+                          ? AppTheme.accent
+                          : AppTheme.inkMuted,
+                    ),
+                    title: const Text('Hẹn giờ tắt đọc', style: TextStyle(fontSize: 14.5)),
+                    subtitle: Text(
+                      controller.sleepRemaining != null
+                          ? 'Tự dừng sau ${formatSleepCountdown(controller.sleepRemaining!)}'
+                          : 'Đang tắt',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: controller.isSleepTimerActive
+                            ? AppTheme.accent
+                            : AppTheme.inkMuted,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.inkMuted),
+                    onTap: () => showSleepTimerSheet(context, controller),
                   ),
                 ],
               ),

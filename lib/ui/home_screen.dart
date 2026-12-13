@@ -544,6 +544,23 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           ),
           IconButton(
+            tooltip: _tts.sleepRemaining != null
+                ? 'Hẹn giờ: ${formatSleepCountdown(_tts.sleepRemaining!)}'
+                : 'Hẹn giờ tắt đọc',
+            icon: Icon(
+              _tts.isSleepTimerActive
+                  ? Icons.bedtime_rounded
+                  : Icons.bedtime_outlined,
+              size: 20,
+              color: _tts.isSleepTimerActive ? AppTheme.accent : AppTheme.inkMuted,
+            ),
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              _urlFocusNode.unfocus();
+              showSleepTimerSheet(context, _tts);
+            },
+          ),
+          IconButton(
             tooltip: 'Cài đặt',
             icon: const Icon(Icons.tune_rounded, size: 21, color: AppTheme.inkMuted),
             visualDensity: VisualDensity.compact,

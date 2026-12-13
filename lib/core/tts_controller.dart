@@ -41,6 +41,19 @@ class TtsController extends ChangeNotifier {
   bool _isFillingBuffer = false;
   bool _initialized = false;
 
+  DateTime? _sleepEndTime;
+  Timer? _sleepExpiryTimer;
+  Timer? _sleepTickTimer;
+
+  bool get isSleepTimerActive => _sleepEndTime != null;
+
+  Duration? get sleepRemaining {
+    final end = _sleepEndTime;
+    if (end == null) return null;
+    final left = end.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
+  }
+
   static const int _aheadWindow = 6;
   static const int _batchSize = 3;
 
@@ -187,6 +200,42 @@ class TtsController extends ChangeNotifier {
 
   Future<void> forward() => seekTo(_currentIndex + 1);
   Future<void> rewind() => seekTo(_currentIndex - 1);
+
+  void setSleepTimer(Duration? duration) {
+    _sleepExpiryTimer?.cancel();
+    _sleepTickTimer?.cancel();
+    _sleepExpiryTimer = null;
+    _sleepTickTimer = null;
+
+    if (duration == null || duration <= Duration.zero) {
+      _sleepEndTime = null;
+      notifyListeners();
+      return;
+    }
+
+    _sleepEndTime = DateTime.now().add(duration);
+    _sleepExpiryTimer = Timer(duration, () {
+      _sleepEndTime = null;
+      _sleepTickTimer?.cancel();
+      _sleepTickTimer = null;
+      _sleepExpiryTimer = null;
+      unawaited(stop());
+    });
+    _sleepTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_sleepEndTime == null) {
+        _sleepTickTimer?.cancel();
+        _sleepTickTimer = null;
+        return;
+      }
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void extendSleepTimer(Duration extra) {
+    final current = sleepRemaining ?? Duration.zero;
+    setSleepTimer(current + extra);
+  }
 
   Future<void> _startGaplessSession(int startIndex, int session) async {
     try {
@@ -366,6 +415,8 @@ class TtsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sleepExpiryTimer?.cancel();
+    _sleepTickTimer?.cancel();
     _stateSub?.cancel();
     _indexSub?.cancel();
     _player.dispose();
