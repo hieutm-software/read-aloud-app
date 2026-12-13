@@ -21,8 +21,6 @@ class AppSettings {
 
   static const List<BookmarkItem> defaultBookmarks = [
     BookmarkItem(title: 'Dịch Tiếng Hoa', url: 'https://dichtienghoa.net/'),
-    BookmarkItem(title: 'Truyện Full', url: 'https://truyenfull.vision/'),
-    BookmarkItem(title: 'Mê Truyện Chữ', url: 'https://metruyencv.com/'),
   ];
 
   final double speechRate;

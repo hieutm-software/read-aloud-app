@@ -24,6 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final TtsController _tts = TtsController();
   late final WebViewController _webController;
   final TextEditingController _urlCtrl = TextEditingController();
+  final FocusNode _urlFocusNode = FocusNode();
   final ScrollController _readerScrollCtrl = ScrollController();
 
   bool _showReader = false;
@@ -36,6 +37,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _urlFocusNode.addListener(() {
+      if (_urlFocusNode.hasFocus) {
+        _urlCtrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _urlCtrl.text.length,
+        );
+      } else {
+        // Restore actual current URL when user dismisses URL bar without submitting
+        _urlCtrl.text = _currentUrl;
+      }
+    });
     _webController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(_chromeUserAgent)
@@ -55,7 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
             setState(() {
               _pageLoading = true;
               _currentUrl = url;
-              _urlCtrl.text = url;
+              if (!_urlFocusNode.hasFocus) _urlCtrl.text = url;
             });
           },
           onPageFinished: (url) async {
@@ -66,7 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _pageLoading = false;
               _currentUrl = url;
               _currentTitle = title;
-              _urlCtrl.text = url;
+              if (!_urlFocusNode.hasFocus) _urlCtrl.text = url;
             });
             _tts.saveLastUrl(url);
             if (_pendingAutoRead) {
@@ -127,6 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _tts.removeListener(_onTtsChanged);
     _tts.dispose();
+    _urlFocusNode.dispose();
     _urlCtrl.dispose();
     _readerScrollCtrl.dispose();
     super.dispose();
@@ -418,8 +431,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: IndexedStack(
                   index: _showReader ? 1 : 0,
                   children: [
-                    WebViewWidget(controller: _webController),
-                    _buildReaderPane(),
+                    ExcludeFocus(
+                      excluding: _showReader,
+                      child: WebViewWidget(controller: _webController),
+                    ),
+                    ExcludeFocus(
+                      excluding: !_showReader,
+                      child: _buildReaderPane(),
+                    ),
                   ],
                 ),
               ),
@@ -458,8 +477,10 @@ class _HomeScreenState extends State<HomeScreen> {
               height: 40,
               child: TextField(
                 controller: _urlCtrl,
+                focusNode: _urlFocusNode,
                 style: const TextStyle(fontSize: 13.5, color: AppTheme.ink),
                 textInputAction: TextInputAction.go,
+                onTapOutside: (_) => _urlFocusNode.unfocus(),
                 onSubmitted: _navigateToInput,
                 decoration: InputDecoration(
                   hintText: 'Nhập link web hoặc tìm truyện...',
