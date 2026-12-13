@@ -43,4 +43,13 @@ void main() {
     ];
     expect(StoryTextProcessor.trimChapterFooter(paras), paras.sublist(0, 3));
   });
+
+  test('processChapter splits long sentences into balanced clauses instead of tiny orphan tails', () {
+    const longSentence =
+        'Hắn đứng trên đỉnh núi cao nhìn xuống biển mây cuồn cuộn phía dưới, trong lòng bỗng dâng lên một cảm giác vừa quen thuộc vừa xa lạ, tựa hồ như đã từng trải qua cảnh tượng này từ hàng vạn năm trước trong giấc mộng dài.';
+    final chunks = StoryTextProcessor.processChapter([longSentence], maxChunkChars: 160);
+    expect(chunks.length, 2);
+    expect(chunks[0].length, lessThanOrEqualTo(160));
+    expect(chunks[1].length, greaterThan(60));
+  });
 }

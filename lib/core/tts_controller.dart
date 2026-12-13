@@ -179,7 +179,7 @@ class TtsController extends ChangeNotifier {
         return;
       }
       _replaceSlotFile(_activeSlot, file);
-      await _players[_activeSlot].setFilePath(file.path);
+      await _loadClippedFile(_players[_activeSlot], file.path);
       await _players[_activeSlot].setSpeed(_effectiveSpeed);
       if (session != _playbackSession || _state != PlaybackState.playing) return;
 
@@ -187,11 +187,9 @@ class TtsController extends ChangeNotifier {
       notifyListeners();
       unawaited(_players[_activeSlot].play());
 
-      // Immediately prepare the next chunk on the standby player + prefetch N+2
+      // Immediately prepare the next chunk on the standby player + prefetch N+2 & N+3
       _scheduleStandbyPrepare(index + 1, session);
-      if (index + 2 < _chunks.length) {
-        _googleTts.prefetch(_chunks[index + 2], lang: 'vi');
-      }
+      _prefetchAhead(index + 2);
     } catch (e) {
       debugPrint('GoogleTranslate TTS error: $e');
       if (session == _playbackSession && _state == PlaybackState.playing) {
@@ -219,7 +217,7 @@ class TtsController extends ChangeNotifier {
           return;
         }
         _replaceSlotFile(standbySlot, file);
-        await _players[standbySlot].setFilePath(file.path);
+        await _loadClippedFile(_players[standbySlot], file.path);
         await _players[standbySlot].setSpeed(_effectiveSpeed);
         if (session == _playbackSession) {
           _preparedIndex = nextIndex;
@@ -264,14 +262,32 @@ class TtsController extends ChangeNotifier {
         unawaited(_players[oldSlot].stop());
 
         _scheduleStandbyPrepare(nextIndex + 1, session);
-        if (nextIndex + 2 < _chunks.length) {
-          _googleTts.prefetch(_chunks[nextIndex + 2], lang: 'vi');
-        }
+        _prefetchAhead(nextIndex + 2);
       } else {
         await _playChunkFresh(nextIndex, session);
       }
     } finally {
       if (session == _playbackSession) _isSwitching = false;
+    }
+  }
+
+  Future<void> _loadClippedFile(AudioPlayer player, String path) async {
+    final duration = await player.setFilePath(path);
+    // Trim small baked-in leading/trailing silence from Google Translate MP3s for tighter flow
+    if (duration != null && duration > const Duration(milliseconds: 650)) {
+      await player.setAudioSource(
+        ClippingAudioSource(
+          child: AudioSource.file(path),
+          start: const Duration(milliseconds: 35),
+          end: duration - const Duration(milliseconds: 90),
+        ),
+      );
+    }
+  }
+
+  void _prefetchAhead(int startIndex) {
+    for (var i = startIndex; i < startIndex + 2 && i < _chunks.length; i++) {
+      _googleTts.prefetch(_chunks[i], lang: 'vi');
     }
   }
 

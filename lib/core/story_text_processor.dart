@@ -246,15 +246,45 @@ class StoryTextProcessor {
 
   static List<String> _splitByCommaOrSpace(String text, int maxChars) {
     final result = <String>[];
-    var remaining = text;
+    var remaining = text.trim();
     while (remaining.length > maxChars) {
-      var splitAt = remaining.lastIndexOf(', ', maxChars);
-      if (splitAt < maxChars ~/ 3) splitAt = remaining.lastIndexOf(' ', maxChars);
+      // Aim for balanced halves instead of a full chunk + tiny awkward orphan tail
+      final partsNeeded = (remaining.length / maxChars).ceil();
+      final ideal = (remaining.length / partsNeeded).ceil().clamp(maxChars ~/ 2, maxChars);
+
+      var splitAt = _findNearestDelimiter(remaining, ideal, maxChars, const ['; ', ': ', ' — ', ' - ', ', ']);
+      if (splitAt <= 0) {
+        splitAt = _findNearestDelimiter(remaining, ideal, maxChars, const [' ']);
+      }
       if (splitAt <= 0) splitAt = maxChars;
-      result.add(remaining.substring(0, splitAt + 1).trim());
-      remaining = remaining.substring(splitAt + 1).trim();
+
+      result.add(remaining.substring(0, splitAt).trim());
+      remaining = remaining.substring(splitAt).trim();
     }
     if (remaining.isNotEmpty) result.add(remaining);
     return result;
+  }
+
+  static int _findNearestDelimiter(String text, int ideal, int maxChars, List<String> delimiters) {
+    var bestPos = -1;
+    var bestDist = 1 << 30;
+    final minPos = (maxChars * 0.35).floor();
+
+    for (final delim in delimiters) {
+      var searchFrom = minPos;
+      while (searchFrom < maxChars) {
+        final idx = text.indexOf(delim, searchFrom);
+        if (idx == -1 || idx + delim.length > maxChars) break;
+        final cut = idx + delim.length;
+        final dist = (cut - ideal).abs();
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPos = cut;
+        }
+        searchFrom = idx + 1;
+      }
+      if (bestPos != -1) return bestPos;
+    }
+    return -1;
   }
 }
