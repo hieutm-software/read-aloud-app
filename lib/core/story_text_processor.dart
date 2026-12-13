@@ -96,8 +96,8 @@ class StoryTextProcessor {
 
     for (var i = 0; i < texts.length; i++) {
       final raw = texts[i];
-      final lines = raw.split(_lineSplitPattern);
       if (charsSoFar >= 200) {
+        final lines = raw.split(_lineSplitPattern);
         for (var j = 0; j < lines.length; j++) {
           final line = lines[j].replaceAll(_invisibleChars, '').trim();
           if (line.isEmpty) continue;

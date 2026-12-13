@@ -16,9 +16,9 @@ class PageExtractorJs {
     const seenEls = new Set();
     const blocks = root.querySelectorAll('h1, h2, h3, p, div');
     for (const el of blocks) {
+      if (el.querySelector('p, h1, h2, h3, div, ul, ol')) continue;
       if (el.closest(skipSelector)) continue;
       if (!isVisible(el)) continue;
-      if (el.querySelector('p, h1, h2, h3, div, ul, ol')) continue;
       let parent = el.parentElement;
       let alreadyCovered = false;
       while (parent && parent !== root) {

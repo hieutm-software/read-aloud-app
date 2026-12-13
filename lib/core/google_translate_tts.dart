@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _WizData {
   final String sid;
@@ -75,21 +76,64 @@ class GoogleTranslateTts {
     throw lastError ?? Exception('GoogleTranslate TTS failed');
   }
 
+  static const String _wizPrefsKey = 'gt_wiz_cache_v1';
+
   Future<_WizData> _getWiz({bool forceRefresh = false}) async {
     if (!forceRefresh && _cachedWiz != null && _cachedWiz!.isValid) {
       return _cachedWiz!;
+    }
+    if (!forceRefresh && _cachedWiz == null) {
+      final persisted = await _loadPersistedWiz();
+      if (persisted != null && persisted.isValid) {
+        _cachedWiz = persisted;
+        return persisted;
+      }
     }
     if (forceRefresh) _cachedWiz = null;
     if (_pendingWiz != null) return _pendingWiz!;
 
     final future = _fetchWiz().then((wiz) {
       _cachedWiz = wiz;
+      _persistWiz(wiz);
       return wiz;
     }).whenComplete(() {
       _pendingWiz = null;
     });
     _pendingWiz = future;
     return future;
+  }
+
+  Future<_WizData?> _loadPersistedWiz() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_wizPrefsKey);
+      if (raw == null || raw.isEmpty) return null;
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final expMs = map['exp'] as int? ?? 0;
+      return _WizData(
+        sid: (map['sid'] ?? '').toString(),
+        bl: (map['bl'] ?? '').toString(),
+        at: (map['at'] ?? '').toString(),
+        expireAt: DateTime.fromMillisecondsSinceEpoch(expMs),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _persistWiz(_WizData wiz) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _wizPrefsKey,
+        jsonEncode({
+          'sid': wiz.sid,
+          'bl': wiz.bl,
+          'at': wiz.at,
+          'exp': wiz.expireAt.millisecondsSinceEpoch,
+        }),
+      );
+    } catch (_) {}
   }
 
   Future<_WizData> _fetchWiz() async {

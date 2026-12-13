@@ -16,6 +16,7 @@ class TtsController extends ChangeNotifier {
   final GoogleTranslateTts _googleTts = GoogleTranslateTts();
   final AudioPlayer _player = AudioPlayer();
   final List<File> _sessionFiles = [];
+  final List<int> _playlistChunkIndices = [];
 
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<int?>? _indexSub;
@@ -35,8 +36,6 @@ class TtsController extends ChangeNotifier {
   VoidCallback? onChapterCompleted;
   void Function(String message)? onPlaybackError;
 
-  int _playlistStartOffset = 0;
-  int _loadedCount = 0;
   int _nextFetchIndex = 0;
   int _playbackSession = 0;
   bool _isFillingBuffer = false;
@@ -54,10 +53,11 @@ class TtsController extends ChangeNotifier {
     if (_initialized) return;
     _initialized = true;
     _settings = await AppSettings.load();
+    unawaited(_cleanupOrphanTempFiles());
 
     _indexSub = _player.currentIndexStream.listen((idx) {
-      if (idx == null || _chunks.isEmpty) return;
-      final globalIdx = _playlistStartOffset + idx;
+      if (idx == null || idx < 0 || idx >= _playlistChunkIndices.length) return;
+      final globalIdx = _playlistChunkIndices[idx];
       if (globalIdx != _currentIndex && globalIdx >= 0 && globalIdx < _chunks.length) {
         _currentIndex = globalIdx;
         notifyListeners();
@@ -69,13 +69,12 @@ class TtsController extends ChangeNotifier {
 
     _stateSub = _player.playerStateStream.listen((ps) {
       if (ps.processingState == ProcessingState.completed &&
-          _state == PlaybackState.playing) {
-        if (_playlistStartOffset + _loadedCount >= _chunks.length) {
-          _state = PlaybackState.stopped;
-          _syncKeepScreenOn();
-          notifyListeners();
-          onChapterCompleted?.call();
-        }
+          _state == PlaybackState.playing &&
+          _nextFetchIndex >= _chunks.length) {
+        _state = PlaybackState.stopped;
+        _syncKeepScreenOn();
+        notifyListeners();
+        onChapterCompleted?.call();
       }
     });
 
@@ -110,8 +109,6 @@ class TtsController extends ChangeNotifier {
 
     final start = startIndex.clamp(0, _chunks.length - 1);
     _currentIndex = start;
-    _playlistStartOffset = start;
-    _loadedCount = 0;
     _nextFetchIndex = start;
     _isFillingBuffer = false;
     _state = PlaybackState.loading;
@@ -138,12 +135,11 @@ class TtsController extends ChangeNotifier {
     _state = PlaybackState.playing;
     await _syncKeepScreenOn();
     notifyListeners();
-    if (_loadedCount > 0 && _player.processingState != ProcessingState.idle) {
+    if (_playlistChunkIndices.isNotEmpty && _player.processingState != ProcessingState.idle) {
       await _player.play();
       unawaited(_ensureLookaheadBuffer(_playbackSession));
     } else {
       final session = ++_playbackSession;
-      _playlistStartOffset = _currentIndex;
       _nextFetchIndex = _currentIndex;
       await _startGaplessSession(_currentIndex, session);
     }
@@ -153,7 +149,6 @@ class TtsController extends ChangeNotifier {
     _playbackSession++;
     _state = PlaybackState.stopped;
     _currentIndex = 0;
-    _playlistStartOffset = 0;
     _nextFetchIndex = 0;
     if (clearQueue) {
       _chunks = const [];
@@ -166,9 +161,9 @@ class TtsController extends ChangeNotifier {
   Future<void> seekTo(int index) async {
     if (_chunks.isEmpty) return;
     final target = index.clamp(0, _chunks.length - 1);
-    final localIdx = target - _playlistStartOffset;
+    final localIdx = _playlistChunkIndices.indexOf(target);
 
-    if (localIdx >= 0 && localIdx < _loadedCount && _state != PlaybackState.stopped) {
+    if (localIdx >= 0 && _state != PlaybackState.stopped) {
       _currentIndex = target;
       notifyListeners();
       await _player.seek(Duration.zero, index: localIdx);
@@ -183,8 +178,6 @@ class TtsController extends ChangeNotifier {
     if (_state == PlaybackState.playing) {
       final session = ++_playbackSession;
       await _resetPlayerAndFiles();
-      _playlistStartOffset = target;
-      _loadedCount = 0;
       _nextFetchIndex = target;
       _isFillingBuffer = false;
       _state = PlaybackState.loading;
@@ -207,7 +200,9 @@ class TtsController extends ChangeNotifier {
       await _player.setSpeed(_effectiveSpeed);
       if (session != _playbackSession) return;
 
-      _loadedCount = 1;
+      _playlistChunkIndices
+        ..clear()
+        ..add(startIndex);
       _nextFetchIndex = startIndex + 1;
       _state = PlaybackState.playing;
       await _syncKeepScreenOn();
@@ -255,32 +250,38 @@ class TtsController extends ChangeNotifier {
         final results = await Future.wait(futures);
         if (session != _playbackSession) return;
 
-        final sources = results.whereType<AudioSource>().toList();
+        final sources = <AudioSource>[];
+        final addedIndices = <int>[];
+        for (var offset = 0; offset < results.length; offset++) {
+          final src = results[offset];
+          if (src != null) {
+            sources.add(src);
+            addedIndices.add(start + offset);
+          }
+        }
         _nextFetchIndex = end;
 
         if (sources.isNotEmpty) {
           final wasCompletedWaiting =
               _state == PlaybackState.playing &&
               _player.processingState == ProcessingState.completed;
-          final resumeIdx = _loadedCount;
+          final resumeIdx = _playlistChunkIndices.length;
 
           await _player.addAudioSources(sources);
           if (session != _playbackSession) return;
-          _loadedCount += sources.length;
+          _playlistChunkIndices.addAll(addedIndices);
 
           if (wasCompletedWaiting) {
             await _player.seek(Duration.zero, index: resumeIdx);
             unawaited(_player.play());
           }
-        } else {
-          _loadedCount += (end - start);
         }
       }
 
       if (session == _playbackSession &&
           _state == PlaybackState.playing &&
           _player.processingState == ProcessingState.completed &&
-          _playlistStartOffset + _loadedCount >= _chunks.length) {
+          _nextFetchIndex >= _chunks.length) {
         _state = PlaybackState.stopped;
         await _syncKeepScreenOn();
         notifyListeners();
@@ -316,7 +317,7 @@ class TtsController extends ChangeNotifier {
   }
 
   Future<void> _resetPlayerAndFiles() async {
-    _loadedCount = 0;
+    _playlistChunkIndices.clear();
     _isFillingBuffer = false;
     try {
       await _player.stop();
@@ -326,6 +327,19 @@ class TtsController extends ChangeNotifier {
     for (final f in oldFiles) {
       f.delete().catchError((_) => f);
     }
+  }
+
+  Future<void> _cleanupOrphanTempFiles() async {
+    try {
+      await for (final entity in Directory.systemTemp.list()) {
+        if (entity is File) {
+          final name = entity.uri.pathSegments.last;
+          if (name.startsWith('vb_') && name.endsWith('.mp3')) {
+            entity.delete().catchError((_) => entity);
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _syncKeepScreenOn() async {
