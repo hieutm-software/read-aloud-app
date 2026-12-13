@@ -257,7 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _cycleSpeed() {
-    const presets = [1.0, 1.15, 1.25, 1.4, 1.6, 1.8];
+    const presets = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
     final current = _tts.settings.speechRate;
     final next = presets.firstWhere(
       (p) => p > current + 0.01,
@@ -266,6 +266,11 @@ class _HomeScreenState extends State<HomeScreen> {
     _tts.updateSettings(
       _tts.settings.copyWith(speechRate: next),
     );
+  }
+
+  String _formatSpeed(double rate) {
+    final s = rate.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    return '$s×';
   }
 
   void _openSettings() {
@@ -631,7 +636,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                '${_tts.settings.speechRate.toStringAsFixed(2)}×',
+                _formatSpeed(_tts.settings.speechRate),
                 style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,

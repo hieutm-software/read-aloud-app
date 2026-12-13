@@ -88,8 +88,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     valueText: '${s.speechRate.toStringAsFixed(2)}×',
                     value: s.speechRate,
                     min: 0.6,
-                    max: 2.2,
-                    divisions: 32,
+                    max: 3.0,
+                    divisions: 48,
                     onChanged: (v) => widget.controller.updateSettings(
                       s.copyWith(speechRate: double.parse(v.toStringAsFixed(2))),
                     ),

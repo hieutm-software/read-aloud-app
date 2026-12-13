@@ -46,7 +46,7 @@ class TtsController extends ChangeNotifier {
   double get progress =>
       _chunks.isEmpty ? 0.0 : ((_currentIndex + 1) / _chunks.length).clamp(0.0, 1.0);
 
-  double get _effectiveSpeed => (_settings.speechRate * 1.1).clamp(0.5, 2.5);
+  double get _effectiveSpeed => (_settings.speechRate * 1.1).clamp(0.5, 3.5);
 
   Future<void> init() async {
     if (_initialized) return;
