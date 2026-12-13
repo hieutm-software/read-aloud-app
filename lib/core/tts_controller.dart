@@ -35,6 +35,7 @@ class TtsController extends ChangeNotifier {
 
   int _playbackSession = 0;
   bool _initialized = false;
+  bool _isSwitchingChunk = false;
 
   double get progress =>
       _chunks.isEmpty ? 0.0 : ((_currentIndex + 1) / _chunks.length).clamp(0.0, 1.0);
@@ -51,13 +52,13 @@ class TtsController extends ChangeNotifier {
       await _loadVoices();
 
       _tts.setCompletionHandler(() {
-        if (_state != PlaybackState.playing) return;
+        if (_state != PlaybackState.playing || _isSwitchingChunk) return;
         _advanceAfterChunk();
       });
 
       _tts.setErrorHandler((msg) {
         debugPrint('TTS error: $msg');
-        if (_state == PlaybackState.playing) {
+        if (_state == PlaybackState.playing && !_isSwitchingChunk) {
           _advanceAfterChunk();
         }
       });
@@ -112,6 +113,13 @@ class TtsController extends ChangeNotifier {
     if (restartChunk && _state == PlaybackState.playing) {
       await _speakCurrentChunk();
     }
+  }
+
+  /// Persist last visited URL without re-initializing TTS parameters or rebuilding UI.
+  Future<void> saveLastUrl(String url) async {
+    if (url.isEmpty || url == _settings.lastUrl) return;
+    _settings = _settings.copyWith(lastUrl: url);
+    await _settings.save();
   }
 
   Future<void> loadAndPlay(List<String> chunks, {int startIndex = 0}) async {
@@ -178,10 +186,17 @@ class TtsController extends ChangeNotifier {
   Future<void> _speakCurrentChunk() async {
     if (_chunks.isEmpty || _currentIndex < 0 || _currentIndex >= _chunks.length) return;
     final session = ++_playbackSession;
-    await _tts.stop();
-    if (session != _playbackSession || _state != PlaybackState.playing) return;
-    notifyListeners();
-    await _tts.speak(_chunks[_currentIndex]);
+    _isSwitchingChunk = true;
+    try {
+      await _tts.stop();
+      if (session != _playbackSession || _state != PlaybackState.playing) return;
+      notifyListeners();
+      await _tts.speak(_chunks[_currentIndex]);
+    } finally {
+      if (session == _playbackSession) {
+        _isSwitchingChunk = false;
+      }
+    }
   }
 
   void _advanceAfterChunk() {

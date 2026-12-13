@@ -29,6 +29,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _showReader = false;
   bool _pageLoading = false;
   bool _pendingAutoRead = false;
+  int _lastScrolledIndex = -1;
   String _currentUrl = AppSettings.defaultHomeUrl;
   String _currentTitle = 'VocaBook';
 
@@ -41,6 +42,14 @@ class _HomeScreenState extends State<HomeScreen> {
       ..setBackgroundColor(AppTheme.bg)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+              // Block non-web schemes (intent://, file://, tel:, javascript:) from ad redirects
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageStarted: (url) {
             if (!mounted) return;
             setState(() {
@@ -59,7 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _currentTitle = title;
               _urlCtrl.text = url;
             });
-            _tts.updateSettings(_tts.settings.copyWith(lastUrl: url));
+            _tts.saveLastUrl(url);
             if (_pendingAutoRead) {
               _pendingAutoRead = false;
               await Future<void>.delayed(const Duration(milliseconds: 650));
@@ -94,6 +103,24 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onTtsChanged() {
     if (!mounted) return;
     setState(() {});
+    if (_showReader &&
+        _tts.chunks.isNotEmpty &&
+        _tts.currentIndex != _lastScrolledIndex &&
+        _readerScrollCtrl.hasClients) {
+      _lastScrolledIndex = _tts.currentIndex;
+      final maxExtent = _readerScrollCtrl.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        final ratio = _tts.chunks.length <= 1
+            ? 0.0
+            : _tts.currentIndex / (_tts.chunks.length - 1);
+        final target = (maxExtent * ratio).clamp(0.0, maxExtent);
+        _readerScrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    }
   }
 
   @override
