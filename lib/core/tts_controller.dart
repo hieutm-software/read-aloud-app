@@ -34,6 +34,7 @@ class TtsController extends ChangeNotifier {
   int get currentIndex => _currentIndex;
 
   VoidCallback? onChapterCompleted;
+  VoidCallback? onNextChapterRequested;
   void Function(String message)? onPlaybackError;
 
   int _nextFetchIndex = 0;
@@ -76,14 +77,29 @@ class TtsController extends ChangeNotifier {
     _screenChannel.setMethodCallHandler((call) async {
       if (call.method == 'onMediaAction') {
         final action = call.arguments?.toString();
-        if (action == 'toggle') {
-          if (_state == PlaybackState.playing) {
-            await pause();
-          } else if (_state == PlaybackState.paused && _chunks.isNotEmpty) {
-            await resume();
-          }
-        } else if (action == 'stop') {
-          await stop(resetSavedPosition: true);
+        switch (action) {
+          case 'toggle':
+            if (_state == PlaybackState.playing) {
+              await pause();
+            } else if (_state == PlaybackState.paused && _chunks.isNotEmpty) {
+              await resume();
+            }
+          case 'play':
+            if (_state == PlaybackState.paused && _chunks.isNotEmpty) {
+              await resume();
+            }
+          case 'pause':
+            if (_state == PlaybackState.playing) {
+              await pause();
+            }
+          case 'rewind':
+            if (_chunks.isNotEmpty) {
+              await rewind();
+            }
+          case 'nextChapter':
+            onNextChapterRequested?.call();
+          case 'stop':
+            await stop(resetSavedPosition: true);
         }
       }
     });

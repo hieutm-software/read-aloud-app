@@ -105,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
     _tts.onChapterCompleted = _handleChapterCompleted;
+    _tts.onNextChapterRequested = _goToNextChapter;
     _tts.onPlaybackError = _showToast;
     _tts.addListener(_onTtsChanged);
     _initApp();
